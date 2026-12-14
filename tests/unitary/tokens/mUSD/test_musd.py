@@ -16,7 +16,6 @@ from tests.utils.constants import (
     ORACLE_TIMEOUT,
     POSITION_COLLATERAL,
     POSITION_DEBT,
-    VARIANT_NATIVE,
     ZERO_ADDRESS,
 )
 from tests.utils.helpers import deploy_stable, filter_logs, max_mintable, to_feed_price
@@ -37,7 +36,7 @@ EXPECTED_FUNCTIONS = {
     # Parameters
     "LIQUIDATION_PENALTY", "MAX_STABILITY_FEE", "MIN_COLLAT_RATIO", "ORACLE",
     "ORACLE_TIMEOUT", "REDEMPTION_FEE", "SEQUENCER_GRACE_PERIOD",
-    "SEQUENCER_UPTIME_FEED", "STABILITY_FEE", "SWAP_FEE", "VARIANT",
+    "SEQUENCER_UPTIME_FEED", "STABILITY_FEE", "SWAP_FEE",
 }
 
 
@@ -194,7 +193,6 @@ def test_constructor_parameters(admin, value):
     assert stable.ORACLE_TIMEOUT() == 2400
     assert stable.SEQUENCER_UPTIME_FEED() == sequencer.address
     assert stable.STABILITY_FEE() == MAX_STABILITY_FEE
-    assert stable.VARIANT() == VARIANT_NATIVE
     assert stable.owner() == admin
     assert stable.totalSupply() == 0
     assert boa.env.get_balance(stable.address) == value

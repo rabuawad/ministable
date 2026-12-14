@@ -1,4 +1,4 @@
-"""Stateful fuzzing: a reference model shadows the `cdp_native` module through random
+"""Stateful fuzzing: a reference model shadows the `cdp` module through random
 deposits, mints, burns, withdrawals, transfers, price moves, interest,
 surplus purchases, redemptions, partial and insolvent liquidations and
 bad-debt cover."""
@@ -28,7 +28,7 @@ from tests.utils.constants import (
     PRECISION,
     SWAP_FEE,
 )
-from tests.utils.helpers import deploy_cdp_native, liquidation, max_mintable, redemption_fee
+from tests.utils.helpers import deploy_cdp, liquidation, max_mintable, redemption_fee
 
 N_ACTORS = 4
 STARTING_ETH = 1_000 * ETH
@@ -55,7 +55,7 @@ class SolvencyMachine(RuleBasedStateMachine):
     @initialize()
     def setup(self):
         self.oracle = MOCK_AGGREGATOR.deploy(ETH_USD_PRICE, ORACLE_DECIMALS)
-        self.cdp = deploy_cdp_native(self.oracle.address, fee=MAX_STABILITY_FEE)
+        self.cdp = deploy_cdp(self.oracle.address, fee=MAX_STABILITY_FEE)
         self.feed_price = ETH_USD_PRICE
         self.actors = [boa.env.generate_address(f"actor{i}") for i in range(N_ACTORS)]
         for actor in self.actors:
@@ -250,7 +250,7 @@ class SolvencyMachine(RuleBasedStateMachine):
         debt, collateral = self._debt(user), self.collateral[user]
         amount = min(amount, self.balance[redeemer])
         if amount == 0:
-            with boa.reverts(dev="[cdp_native] amount must be greater than zero (0)."):
+            with boa.reverts(dev="[cdp] amount must be greater than zero (0)."):
                 self.cdp.redeem(user, amount, 1, sender=redeemer)
         elif self._ratio(collateral, debt) < MIN_COLLAT_RATIO:
             with boa.reverts(dev="[cdp] position unhealthy"):
@@ -358,7 +358,7 @@ class SolvencyMachine(RuleBasedStateMachine):
     def _try_liquidate(self, liquidator, user, max_repay):
         debt, collateral = self._debt(user), self.collateral[user]
         if max_repay == 0:
-            with boa.reverts(dev="[cdp_native] max repay amount must be greater than zero (0)."):
+            with boa.reverts(dev="[cdp] max repay amount must be greater than zero (0)."):
                 self.cdp.liquidate(user, max_repay, sender=liquidator)
             return
         if self._ratio(collateral, debt) >= MIN_COLLAT_RATIO:

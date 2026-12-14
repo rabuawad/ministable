@@ -146,7 +146,7 @@ def test_redeem_debt_free_position_reverts(cdp, borrower, funded_liquidator):
 
 
 def test_redeem_zero_reverts(cdp, borrower_position, funded_liquidator):
-    with boa.reverts(dev="[cdp_native] amount must be greater than zero (0)."):
+    with boa.reverts(dev="[cdp] amount must be greater than zero (0)."):
         cdp.redeem(borrower_position, 0, 1, sender=funded_liquidator)
 
 

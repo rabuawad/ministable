@@ -170,7 +170,7 @@ def test_one_wei_redemption_checks_minimum_payout(stable, oracle, borrower, reci
 
     with boa.reverts(dev="[cdp] slippage"):
         stable.redeem(borrower, 1, 2, sender=recipient)
-    with boa.reverts(dev="[cdp_native] min paid amount must be greater than zero (0)."):
+    with boa.reverts(dev="[cdp] min paid amount must be greater than zero (0)."):
         stable.redeem(borrower, 1, sender=recipient)
 
     assert stable.redeem(borrower, 1, 1, sender=recipient) == 1
@@ -195,7 +195,7 @@ def test_one_wei_redemption_with_zero_quote_reverts(stable, borrower):
         pytest.param(6, 5, 1, 1, 4, 0, id="partial"),
         pytest.param(1, 1000, 1400, 0, 999, 0, id="partial-zero-payout"),
         pytest.param(1, 1, 1, 1, 0, 0, id="fully-covered"),
-        pytest.param(2, 3, 1, 2, 0, 2, id="write-off"),
+        pytest.param(1, 2, 1, 1, 0, 1, id="write-off"),
     ],
 )
 def test_liquidation_capped_at_one_wei(
@@ -261,14 +261,15 @@ def test_one_wei_surplus_purchase_checks_quote(stable, oracle, borrower, recipie
 @pytest.mark.parametrize("price_cents, paid", [(75, 1), (200, 0)])
 def test_cover_one_wei_of_bad_debt(stable, oracle, borrower, liquidator, price_cents, paid):
     oracle.set_answer(to_feed_price(2))
-    stable.deposit(value=4, sender=borrower)
-    stable.mint(5, sender=borrower)
+    stable.deposit(value=5, sender=borrower)
+    stable.mint(6, sender=borrower)
     stable.transfer(stable.address, 1, sender=borrower)
     stable.buy_surplus(value=1, sender=liquidator)
-    stable.transfer(liquidator, 2, sender=borrower)
+    stable.transfer(liquidator, 3, sender=borrower)
 
+    # At $0.75 the 5 wei are worth 3: the liquidator repays 3 at par.
     oracle.set_answer(to_feed_price(3) // 4)
-    assert stable.liquidate(borrower, 2, sender=liquidator) == 2
+    assert stable.liquidate(borrower, 3, sender=liquidator) == 3
     assert stable.bad_debt() == stable.totalSupply() == 3
     assert stable.reserve() == stable.balanceOf(liquidator) == 1
 

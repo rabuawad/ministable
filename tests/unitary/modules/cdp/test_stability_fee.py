@@ -11,7 +11,7 @@ from tests.utils.constants import (
     SWAP_FEE,
     YEAR,
 )
-from tests.utils.helpers import deploy_cdp_native, filter_logs
+from tests.utils.helpers import deploy_cdp, filter_logs
 
 
 def _index_after(seconds: int, fee: int = MAX_STABILITY_FEE) -> int:
@@ -32,7 +32,7 @@ def _wait(oracle, seconds: int):
 @pytest.fixture
 def fee_cdp(oracle):
     oracle.set_answer(ETH_USD_PRICE)
-    return deploy_cdp_native(oracle.address, fee=MAX_STABILITY_FEE)
+    return deploy_cdp(oracle.address, fee=MAX_STABILITY_FEE)
 
 
 @pytest.fixture
@@ -44,7 +44,7 @@ def fee_position(fee_cdp, borrower):
 
 def test_fee_above_cap_reverts(oracle):
     with boa.reverts(dev="[cdp] stability fee too high"):
-        deploy_cdp_native(oracle.address, fee=MAX_STABILITY_FEE + 1)
+        deploy_cdp(oracle.address, fee=MAX_STABILITY_FEE + 1)
 
 
 def test_parameters(fee_cdp):

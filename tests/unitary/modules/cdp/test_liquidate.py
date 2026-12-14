@@ -4,7 +4,6 @@ import pytest
 from tests.utils.constants import (
     ETH,
     ETH_USD_PRICE,
-    LIQUIDATION_PENALTY,
     LIQUIDATION_PRICE,
     MAX_STABILITY_FEE,
     MAX_UINT256,
@@ -16,7 +15,7 @@ from tests.utils.constants import (
     YEAR,
 )
 from tests.utils.helpers import (
-    deploy_cdp_native,
+    deploy_cdp,
     filter_logs,
     liquidation,
     max_mintable,
@@ -30,7 +29,8 @@ PARTIAL_PRICE = to_feed_price(1400)
 PARTIAL_REPAY = 250 * ETH + 10
 # At $1050 the position is at 105%: its ETH covers the debt, but not 110% of it.
 COVERED_PRICE = to_feed_price(1050)
-# At $900 the position is at 90%: its ETH covers 900 / 1.1 mUSD at 110%.
+# At $900 the position is at 90%: the liquidator repays its ETH's $900
+# value at par, with no bonus, and the other 100 mUSD is written off.
 INSOLVENT_PRICE = to_feed_price(900)
 
 
@@ -86,7 +86,7 @@ def test_small_repay_improves_ratio(cdp, oracle, borrower_position, funded_liqui
 def test_zero_repay_reverts(cdp, oracle, borrower_position, funded_liquidator):
     oracle.set_answer(PARTIAL_PRICE)
 
-    with boa.reverts(dev="[cdp_native] max repay amount must be greater than zero (0)."):
+    with boa.reverts(dev="[cdp] max repay amount must be greater than zero (0)."):
         cdp.liquidate(borrower_position, 0, sender=funded_liquidator)
 
 
@@ -133,7 +133,8 @@ def test_insolvent_position_is_closed_and_written_off(
         POSITION_COLLATERAL, POSITION_DEBT, INSOLVENT_PRICE, MAX_UINT256
     )
     assert seized == POSITION_COLLATERAL
-    assert repaid == 900 * ETH * PRECISION // LIQUIDATION_PENALTY
+    assert repaid == 900 * ETH
+    assert written_off == POSITION_DEBT - 900 * ETH  # the true shortfall
 
     cdp.liquidate(borrower, MAX_UINT256, sender=liquidator)
     log = filter_logs(cdp, "Liquidate")[0]
@@ -182,6 +183,24 @@ def test_covered_position_requires_full_repay(
     cdp.liquidate(borrower_position, POSITION_DEBT, sender=funded_liquidator)
 
 
+@pytest.mark.parametrize("feed_price", [to_feed_price(1000) - 1, to_feed_price(999)])
+def test_no_bonus_below_par(cdp, oracle, borrower_position, funded_liquidator, feed_price):
+    """Below 100% the liquidator pays the collateral's full value: the payout is
+    continuous with the 100% case, and only the true shortfall is written off."""
+    borrower, liquidator = borrower_position, funded_liquidator
+    liquidator_eth = boa.env.get_balance(liquidator)
+    oracle.set_answer(feed_price)
+    value = POSITION_COLLATERAL * feed_price * 10**10 // PRECISION
+
+    repaid = cdp.liquidate(borrower, MAX_UINT256, sender=liquidator)
+    log = filter_logs(cdp, "Liquidate")[0]
+
+    assert repaid == value
+    assert (log.seized, log.written_off) == (POSITION_COLLATERAL, POSITION_DEBT - value)
+    assert cdp.bad_debt() == POSITION_DEBT - value
+    assert boa.env.get_balance(liquidator) == liquidator_eth + POSITION_COLLATERAL
+
+
 def test_insolvent_requires_full_repay(cdp, oracle, borrower_position, funded_liquidator):
     oracle.set_answer(INSOLVENT_PRICE)
     repaid, _, _ = liquidation(POSITION_COLLATERAL, POSITION_DEBT, INSOLVENT_PRICE, MAX_UINT256)
@@ -200,7 +219,7 @@ def fee_cdp(oracle, borrower, liquidator, recipient):
     """A 10%-a-year deployment where `recipient` runs a large, safe position
     for a year, building up a surplus, and `borrower` holds the default position."""
     oracle.set_answer(ETH_USD_PRICE)
-    cdp = deploy_cdp_native(oracle.address, fee=MAX_STABILITY_FEE)
+    cdp = deploy_cdp(oracle.address, fee=MAX_STABILITY_FEE)
     cdp.deposit(value=20 * ETH, sender=recipient)
     cdp.mint(10_000 * ETH, sender=recipient)
     cdp.transfer(liquidator, 2_000 * ETH, sender=recipient)
@@ -287,7 +306,7 @@ def test_cover_without_reserve_reverts(cdp, oracle, borrower_position, funded_li
 
 
 def test_cover_zero_reverts(cdp, funded_liquidator):
-    with boa.reverts(dev="[cdp_native] amount must be greater than zero (0)."):
+    with boa.reverts(dev="[cdp] amount must be greater than zero (0)."):
         cdp.cover_bad_debt(0, sender=funded_liquidator)
 
 
@@ -320,7 +339,7 @@ def test_rounding_cannot_leave_position_below_min_ratio(oracle, borrower, liquid
     repay once left the position at 150% minus 1 wei once its collateral
     value and its remaining debt shares were rounded."""
     oracle.set_answer(ETH_USD_PRICE)
-    cdp = deploy_cdp_native(oracle.address, fee=MAX_STABILITY_FEE)
+    cdp = deploy_cdp(oracle.address, fee=MAX_STABILITY_FEE)
     cdp.deposit(value=10 * ETH, sender=liquidator)
     cdp.mint(POSITION_DEBT, sender=liquidator)
 

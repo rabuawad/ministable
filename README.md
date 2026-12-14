@@ -10,9 +10,7 @@ contract holds the collateral, tracks positions and mints/burns mUSD.
 | --- | --- |
 | `src/mUSD.vy` | The deployed token: wires the modules below together and treats plain transfers as deposits |
 | `modules/tokens/erc20.vy` | ERC-20 + EIP-2612 permit |
-| `modules/cdp/cdp.vy` | The collateral-agnostic CDP engine: positions, debt, interest, liquidations, redemptions, bad debt, surplus and the oracle. It never moves collateral; its internal functions return what to pay out, and `VARIANT` records which kind of collateral backs it |
-| `modules/cdp/cdp_native.vy` | Wraps `cdp` with the native coin as collateral: receives it via `deposit` and sends it with `raw_call` |
-| `modules/cdp/cdp_erc20.vy` | Wraps `cdp` with an ERC-20 token (USDC, USDT, WETH, …) as collateral: pulls and sends the token, crediting what actually arrives. Not wired into a deployed contract yet |
+| `modules/cdp/cdp.vy` | The CDP engine, backed by the native coin: positions, debt, interest, liquidations, redemptions, bad debt, surplus and the oracle. Receives the coin via `deposit` and sends it with `raw_call` once the accounting is done |
 
 ## Mechanism
 
@@ -45,8 +43,9 @@ contract holds the collateral, tracks positions and mints/burns mUSD.
 - **Bad debt:** if a position's collateral is worth less than 110% of its debt
   but still covers it, the liquidator repays the whole debt and takes all of the
   collateral, so the bonus shrinks to zero at 100% and nothing is written off.
-  Below 100%, the liquidator repays what the collateral covers at 110% and takes
-  all of it; the rest of the debt is written off as `bad_debt`. The surplus absorbs bad
+  Below 100%, the liquidator repays the collateral's full value at par (no bonus,
+  since the borrower has no equity left to fund one) and takes all of it; the rest
+  of the debt is written off as `bad_debt`. The surplus absorbs bad
   debt automatically. What it can't absorb, anyone can retire with
   `cover_bad_debt(amount)`, which burns their mUSD for native coin from the
   reserve at the oracle price, less a 0.5% fee. Both swap fees (`SWAP_FEE`)
@@ -148,12 +147,11 @@ contracts in `tests/mocks/`.
 | Directory | Contents |
 | --- | --- |
 | `tests/unitary/tokens/mUSD/` | Production contract wiring, token allowances, and smallest-unit position and reserve accounting |
-| `tests/unitary/modules/cdp_native/` | One file per behavior: deposit, mint, burn, withdraw, liquidate, redeem, stability fee, oracle, collateral ratio |
-| `tests/unitary/modules/cdp_erc20/` | The same behaviors with ERC-20 collateral, plus fee-on-transfer, no-return and `False`-returning tokens, re-entrant token callbacks, and collateral decimals from 6 to 18 and feed decimals from 0 to 18 |
+| `tests/unitary/modules/cdp/` | One file per behavior: deposit, mint, burn, withdraw, liquidate, redeem, stability fee, oracle, collateral ratio |
 | `tests/unitary/modules/erc20/` | The token on its own: transfers, allowances, mint/burn, metadata, permit |
-| `tests/integration/` | Multi-step `cdp_native` position lifecycles (open/close, rescue, liquidation with bought mUSD) |
-| `tests/fuzz/` | Hypothesis on `cdp_native`: exact mint/withdraw bounds, and a stateful model of interest, liquidations, bad debt, surplus and redemptions checking solvency invariants |
-| `tests/mocks/` | Module harnesses (`cdp_native`, `cdp_erc20`, `erc20`), a mock Chainlink feed, mock collateral tokens, and a contract position holder (rejecting the native coin, reentrancy) |
+| `tests/integration/` | Multi-step `cdp` position lifecycles (open/close, rescue, liquidation with bought mUSD) |
+| `tests/fuzz/` | Hypothesis on `cdp`: exact mint/withdraw bounds, and a stateful model of interest, liquidations, bad debt, surplus and redemptions checking solvency invariants |
+| `tests/mocks/` | Module harnesses (`cdp`, `erc20`), a mock Chainlink feed, and a contract position holder (rejecting the native coin, reentrancy) |
 
 ```bash
 mox test tests/unitary   # fast unit tests only

@@ -9,7 +9,7 @@ from tests.utils.constants import (
     POSITION_COLLATERAL,
     POSITION_DEBT,
 )
-from tests.utils.helpers import deploy_cdp_native
+from tests.utils.helpers import deploy_cdp
 
 boa.env.enable_fast_mode()
 
@@ -53,12 +53,11 @@ def oracle():
     return MOCK_AGGREGATOR.deploy(ETH_USD_PRICE, ORACLE_DECIMALS)
 
 
-# `cdp` is the `cdp_native` harness by default; `tests/unitary/modules/cdp_erc20`
-# overrides it (and the position fixtures) with the `cdp_erc20` harness.
+# `cdp` is the `cdp` module test harness.
 @pytest.fixture(scope="module")
 def cdp(oracle, admin):
     with boa.env.prank(admin):
-        return deploy_cdp_native(oracle.address)
+        return deploy_cdp(oracle.address)
 
 
 @pytest.fixture(scope="module")

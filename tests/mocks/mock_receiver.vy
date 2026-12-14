@@ -1,7 +1,7 @@
 # pragma version ~=0.4.3
 """
-@title Mock cdp_native position holder
-@notice A contract that opens a cdp_native position. Its
+@title Mock cdp position holder
+@notice A contract that opens a cdp position. Its
         `__default__` can be toggled to reject ETH or to
         re-enter `withdraw` when it receives ETH.
 """

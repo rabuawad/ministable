@@ -1,9 +1,8 @@
 from src import mUSD
-from tests.mocks.deployers import CDP_ERC20_HARNESS, CDP_NATIVE_HARNESS, ERC20_HARNESS
+from tests.mocks.deployers import CDP_HARNESS, ERC20_HARNESS
 from tests.utils.constants import (
     ETH,
     LIQUIDATION_PENALTY,
-    MAX_UINT256,
     MIN_COLLAT_RATIO,
     ORACLE_DECIMALS,
     ORACLE_TIMEOUT,
@@ -29,23 +28,10 @@ def deploy_erc20(
     return ERC20_HARNESS.deploy(name, symbol, decimals, name_eip712, version_eip712)
 
 
-def deploy_cdp_native(oracle, timeout=ORACLE_TIMEOUT, sequencer=ZERO_ADDRESS, fee=0):
-    """The `cdp_native` test harness. Interest-free by default, so debts stay
+def deploy_cdp(oracle, timeout=ORACLE_TIMEOUT, sequencer=ZERO_ADDRESS, fee=0):
+    """The `cdp` test harness. Interest-free by default, so debts stay
     equal to the mUSD minted."""
-    return CDP_NATIVE_HARNESS.deploy(oracle, timeout, sequencer, fee)
-
-
-def deploy_cdp_erc20(collateral, oracle, timeout=ORACLE_TIMEOUT, sequencer=ZERO_ADDRESS, fee=0):
-    """The `cdp_erc20` test harness. Interest-free by default, so debts stay
-    equal to the mUSD minted."""
-    return CDP_ERC20_HARNESS.deploy(collateral, oracle, timeout, sequencer, fee)
-
-
-def fund(token, cdp, account, amount=100 * ETH):
-    """Mint `amount` of the mock collateral `token` to `account` and
-    approve `cdp` to pull all of it."""
-    token.mint(account, amount)
-    token.approve(cdp.address, MAX_UINT256, sender=account)
+    return CDP_HARNESS.deploy(oracle, timeout, sequencer, fee)
 
 
 def held_collateral(cdp, accounts) -> int:
@@ -58,19 +44,18 @@ def to_feed_price(usd: int, decimals: int = ORACLE_DECIMALS) -> int:
     return usd * 10**decimals
 
 
-def price_scaled(feed_price: int, decimals: int = ORACLE_DECIMALS, collateral_decimals: int = 18) -> int:
-    """USD value of 1e18 base units of collateral, 1e18-scaled (mirrors `_price`)."""
-    return feed_price * 10 ** (36 - decimals - collateral_decimals)
+def price_scaled(feed_price: int, decimals: int = ORACLE_DECIMALS) -> int:
+    """USD price of 1 ETH, 1e18-scaled (mirrors `_price`)."""
+    return feed_price * 10 ** (18 - decimals)
 
 
 def max_mintable(
     collateral: int,
     feed_price: int,
     decimals: int = ORACLE_DECIMALS,
-    collateral_decimals: int = 18,
 ) -> int:
-    """Largest debt `collateral` base units can back at `feed_price` (mirrors `_collat_ratio`)."""
-    value = collateral * price_scaled(feed_price, decimals, collateral_decimals) // PRECISION
+    """Largest debt `collateral` wei can back at `feed_price` (mirrors `_collat_ratio`)."""
+    value = collateral * price_scaled(feed_price, decimals) // PRECISION
     return value * PRECISION // MIN_COLLAT_RATIO
 
 
@@ -99,11 +84,10 @@ def liquidation(
     max_repay: int,
     decimals: int = ORACLE_DECIMALS,
     rate_index: int = PRECISION,
-    collateral_decimals: int = 18,
 ) -> tuple[int, int, int]:
     """(repaid, seized, written_off) for a liquidation (mirrors `liquidate`).
     `rate_index` is the contract's index once the call has accrued."""
-    price = price_scaled(feed_price, decimals, collateral_decimals)
+    price = price_scaled(feed_price, decimals)
     value = collateral * price // PRECISION * PRECISION
     if value >= LIQUIDATION_PENALTY * debt:
         step = MIN_COLLAT_RATIO - LIQUIDATION_PENALTY
@@ -113,5 +97,5 @@ def liquidation(
         return repay, min(repay * LIQUIDATION_PENALTY // price, collateral), 0
     if value >= debt * PRECISION:
         return debt, collateral, 0
-    repay = value // LIQUIDATION_PENALTY
+    repay = value // PRECISION
     return repay, collateral, debt - repay

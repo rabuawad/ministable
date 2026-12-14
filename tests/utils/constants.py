@@ -39,7 +39,3 @@ MAX_REDEMPTION_FEE = 5 * 10**16
 
 # Spread kept on surplus sales and bad-debt cover (0.5%).
 SWAP_FEE = 5 * 10**15
-
-# `cdp.Variant` members. A Vyper flag is a bitmask, not an enum.
-VARIANT_NATIVE = 2**0
-VARIANT_ERC20 = 2**1

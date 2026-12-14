@@ -1,13 +1,13 @@
 # pragma version ~=0.4.3
 # pragma nonreentrancy on
 """
-@title Collateral-Agnostic CDP Engine
+@title CDP Engine Backed by the Native Coin
 @custom:contract-name cdp
-@notice The accounting shared by every CDP module: positions,
-        debt shares, the stability fee, liquidations, bad debt,
-        redemptions, the surplus and the oracle. Users mint the
-        stablecoin against their collateral at a minimum 150%
-        collateral ratio. Debt accrues a fixed stability fee,
+@notice Positions, debt shares, the stability fee, liquidations,
+        bad debt, redemptions, the surplus and the oracle. Users
+        lock the chain's native coin via `deposit` and mint the
+        stablecoin against it at a minimum 150% collateral
+        ratio. Debt accrues a fixed stability fee,
         minted to the protocol's surplus. Positions below 150%
         can be liquidated back to 150%: the liquidator repays
         debt and receives 110% of it in collateral. Debt that a
@@ -16,18 +16,15 @@
         the stablecoin for $1 of collateral from a healthy
         position.
 
-        This module never moves collateral. Its internal
-        functions update the accounting and return the
-        collateral to pay out; the module wrapping it (e.g.
-        `cdp_native`, `cdp_erc20`) receives and sends the
-        collateral itself, after the accounting is done.
+        Collateral is sent with `raw_call` only after the
+        accounting is done.
 @license GNU Affero General Public License v3.0 only
 @author rafael-abuawad
 """
 
 
 # @dev We import the `IAggregatorV3` interface
-# for the Chainlink collateral / FIAT price feed.
+# for the Chainlink native coin / FIAT price feed.
 from .interfaces import IAggregatorV3
 
 
@@ -36,15 +33,6 @@ from .interfaces import IAggregatorV3
 # the collateral.
 from ..tokens import erc20
 uses: erc20
-
-
-# @dev The kind of collateral backing the positions,
-# set by the module wrapping this one. `NATIVE` is the
-# chain's native cryptocurrency (`cdp_native`); `ERC20`
-# is an ERC-20 token (`cdp_erc20`).
-flag Variant:
-    NATIVE
-    ERC20
 
 
 # @dev Minimum collateral ratio, 1e18-scaled (150%).
@@ -94,7 +82,7 @@ MAX_STABILITY_FEE: public(constant(uint256)) = 10**17 // (365 * 86400)
 PRECISION: constant(uint256) = 10**18
 
 
-# @dev The collateral / FIAT price feed.
+# @dev The native coin / FIAT price feed.
 ORACLE: public(immutable(IAggregatorV3))
 
 
@@ -105,10 +93,9 @@ ORACLE_TIMEOUT: public(immutable(uint256))
 
 
 # @dev Scales an oracle answer to the 1e18-scaled FIAT
-# value of 1e18 base units of the collateral, so that
-# `amount * _price() // 1e18` is the FIAT value of
-# `amount` base units at 18 decimals, whatever the
-# decimals of the collateral and the feed.
+# price of the native coin, so that `amount * _price() // 1e18`
+# is the FIAT value of `amount` wei at 18 decimals,
+# whatever the decimals of the feed.
 PRICE_SCALE: immutable(uint256)
 
 
@@ -122,12 +109,7 @@ SEQUENCER_UPTIME_FEED: public(immutable(IAggregatorV3))
 STABILITY_FEE: public(immutable(uint256))
 
 
-# @dev The kind of collateral backing the positions:
-# exactly one member of `Variant`. Fixed at deployment.
-VARIANT: public(immutable(Variant))
-
-
-# @dev Returns the collateral (in base units)
+# @dev Returns the collateral (in wei)
 # locked by an `address`.
 collateral: public(HashMap[address, uint256])
 
@@ -150,7 +132,7 @@ rate_index: public(uint256)
 last_accrual: public(uint256)
 
 
-# @dev Returns the collateral (in base units)
+# @dev Returns the collateral (in wei)
 # paid for surplus mSTABLE.
 reserve: public(uint256)
 
@@ -161,15 +143,15 @@ reserve: public(uint256)
 bad_debt: public(uint256)
 
 
-# @dev Emitted when `user` locks `amount` base
-# units of collateral.
+# @dev Emitted when `user` locks `amount` wei
+# of collateral.
 event Deposit:
     user: indexed(address)
     amount: uint256
 
 
 # @dev Emitted when `user` withdraws `amount`
-# base units of collateral.
+# wei of collateral.
 event Withdraw:
     user: indexed(address)
     amount: uint256
@@ -195,7 +177,7 @@ event Accrue:
     amount: uint256
 
 
-# @dev Emitted when `buyer` pays `paid` base units of
+# @dev Emitted when `buyer` pays `paid` wei of
 # collateral for `amount` mSTABLE from the surplus.
 event BuySurplus:
     buyer: indexed(address)
@@ -204,7 +186,7 @@ event BuySurplus:
 
 
 # @dev Emitted when `liquidator` burns `repaid` mSTABLE
-# of `user`'s debt and receives `seized` base units of
+# of `user`'s debt and receives `seized` wei of
 # their collateral. `written_off` is debt the collateral
 # could not cover, moved to `bad_debt`.
 event Liquidate:
@@ -216,7 +198,7 @@ event Liquidate:
 
 
 # @dev Emitted when `redeemer` burns `amount` mSTABLE of
-# `user`'s debt and receives `paid` base units of their
+# `user`'s debt and receives `paid` wei of their
 # collateral.
 event Redeem:
     redeemer: indexed(address)
@@ -232,7 +214,7 @@ event Settle:
 
 
 # @dev Emitted when `caller` burns `amount` mSTABLE of
-# bad debt and receives `paid` base units of collateral
+# bad debt and receives `paid` wei of collateral
 # from the reserve.
 event CoverBadDebt:
     caller: indexed(address)
@@ -241,31 +223,44 @@ event CoverBadDebt:
 
 
 @deploy
+@payable
 def __init__(
     oracle: IAggregatorV3,
     oracle_timeout_: uint256,
     sequencer_uptime_feed_: IAggregatorV3,
     stability_fee_: uint256,
-    collateral_decimals: uint8,
-    variant_: Variant,
 ):
-    assert variant_ == Variant.NATIVE or variant_ == Variant.ERC20 # dev: [cdp] invalid variant
-    assert collateral_decimals <= 18 # dev: [cdp] unsupported collateral decimals
-    # @dev Coarser units floor the collateral `_liquidate` seizes
-    # to zero, so small shortfalls could never be liquidated.
-    assert collateral_decimals >= 6 # dev: [cdp] unsupported collateral decimals
     assert oracle_timeout_ > 0 # dev: [cdp] zero oracle timeout
     oracle_decimals: uint8 = staticcall oracle.decimals()
     assert oracle_decimals <= 18 # dev: [cdp] unsupported oracle decimals
     ORACLE = oracle
     ORACLE_TIMEOUT = oracle_timeout_
-    PRICE_SCALE = 10 ** (36 - convert(oracle_decimals, uint256) - convert(collateral_decimals, uint256))
+    # @dev The native coin has 18 decimals.
+    PRICE_SCALE = 10 ** (18 - convert(oracle_decimals, uint256))
     SEQUENCER_UPTIME_FEED = sequencer_uptime_feed_
-    VARIANT = variant_
     assert stability_fee_ <= MAX_STABILITY_FEE # dev: [cdp] stability fee too high
     STABILITY_FEE = stability_fee_
     self.rate_index = PRECISION
     self.last_accrual = block.timestamp
+
+
+# @dev Locks the sent native coin as collateral for `msg.sender`.
+@payable
+@external
+def deposit():
+    self._deposit(msg.sender, msg.value)
+
+
+# @dev Withdraws `amount` wei of the caller's collateral. The
+# caller must stay above the minimum ratio.
+@external
+def withdraw(amount: uint256):
+    assert amount > 0 # dev: [cdp] amount must be greater than zero (0).
+    self._accrue()
+    self.collateral[msg.sender] -= amount
+    assert self._collat_ratio(msg.sender) >= MIN_COLLAT_RATIO # dev: [cdp] undercollateralized
+    log Withdraw(user=msg.sender, amount=amount)
+    raw_call(msg.sender, b"", value=amount)
 
 
 # @dev Mints `amount` mSTABLE against the caller's collateral.
@@ -311,30 +306,11 @@ def collat_ratio(user: address) -> uint256:
     return self._collat_ratio(user)
 
 
-# @dev Credits `amount` base units of collateral, already
-# received, to `user`.
-@internal
-def _deposit(user: address, amount: uint256):
-    assert amount > 0 # dev: [cdp] zero deposit
-    self.collateral[user] += amount
-    log Deposit(user=user, amount=amount)
-
-
-# @dev Debits `amount` base units of collateral from `user`,
-# who must stay above the minimum ratio. The caller sends
-# the collateral.
-@internal
-def _withdraw(user: address, amount: uint256):
-    self._accrue()
-    self.collateral[user] -= amount
-    assert self._collat_ratio(user) >= MIN_COLLAT_RATIO # dev: [cdp] undercollateralized
-    log Withdraw(user=user, amount=amount)
-
-
-# @dev Liquidates an undercollateralized `user`. `msg.sender`
-# repays up to `max_repay` mSTABLE of their debt and is owed
-# `LIQUIDATION_PENALTY` (110%) of it in collateral. Returns the
-# mSTABLE repaid and the collateral seized, which the caller sends.
+# @dev Liquidates an undercollateralized `user`. The caller
+# repays up to `max_repay` mSTABLE of their debt and receives
+# `LIQUIDATION_PENALTY` (110%) of it in collateral. A partial
+# liquidation must retire at least one debt share at the
+# accrued rate. Returns the mSTABLE repaid.
 #
 # If the collateral covers 110% of the debt, the liquidator
 # repays only what brings the position back to 150%, and
@@ -342,10 +318,14 @@ def _withdraw(user: address, amount: uint256):
 # the debt but not 110% of it, the liquidator repays the whole
 # debt and takes all of the collateral, so the bonus shrinks
 # to zero at 100% and no debt is written off. Otherwise the
-# liquidator repays what the collateral covers at 110%, takes
-# all of it, and the rest of the debt becomes bad debt.
-@internal
-def _liquidate(user: address, max_repay: uint256) -> (uint256, uint256):
+# liquidator repays the collateral's full value, takes all of
+# it, and the rest of the debt becomes bad debt. No bonus is
+# paid below 100%: the borrower has no equity left to fund it,
+# so it would only add to the bad debt that mSTABLE holders carry.
+@external
+def liquidate(user: address, max_repay: uint256) -> uint256:
+    assert user != empty(address) # dev: [cdp] cannot liquidate the zero address.
+    assert max_repay > 0 # dev: [cdp] max repay amount must be greater than zero (0).
     self._accrue()
     assert self._collat_ratio(user) < MIN_COLLAT_RATIO # dev: [cdp] position healthy
     p: uint256 = self._price()
@@ -376,7 +356,10 @@ def _liquidate(user: address, max_repay: uint256) -> (uint256, uint256):
         if value >= d * PRECISION:
             repay = d
         else:
-            repay = value // LIQUIDATION_PENALTY
+            # @dev Par, not 110%: `written_off` is then the true
+            # shortfall, and the payout is continuous with the
+            # `repay = d` case above at exactly 100%.
+            repay = value // PRECISION
         assert max_repay >= repay # dev: [cdp] repay too small
         seized = c
         written_off = d - repay
@@ -388,21 +371,24 @@ def _liquidate(user: address, max_repay: uint256) -> (uint256, uint256):
     erc20._burn(msg.sender, repay)
     log Liquidate(liquidator=msg.sender, user=user, repaid=repay, seized=seized, written_off=written_off)
     self._settle()
-    return repay, seized
+    raw_call(msg.sender, b"", value=seized)
+    return repay
 
 
-# @dev Swaps `amount` of `msg.sender`'s mSTABLE for $1 of collateral
+# @dev Swaps `amount` of the caller's mSTABLE for $1 of collateral
 # per mSTABLE from `user`'s position, at the oracle price,
 # less the redemption fee, which stays with the borrower.
 # This puts a floor under the peg. Only healthy positions
 # can be redeemed; the redeemer picks which, and pays
-# more for safer ones. Reverts if the collateral owed is
-# below `min_paid`. Returns the collateral owed, which the
-# caller sends.
-@internal
-def _redeem(user: address, amount: uint256, min_paid: uint256) -> uint256:
+# more for safer ones. A partial redemption must retire at
+# least one debt share. Reverts if the collateral paid is
+# below `min_paid`. Returns the collateral paid, in wei.
+@external
+def redeem(user: address, amount: uint256, min_paid: uint256 = 0) -> uint256:
+    assert user != empty(address) # dev: [cdp] cannot redeem the zero address.
+    assert amount > 0 # dev: [cdp] amount must be greater than zero (0).
+    assert min_paid > 0 # dev: [cdp] min paid amount must be greater than zero (0).
     self._accrue()
-    assert amount > 0 # dev: [cdp] zero redeem
     ratio: uint256 = self._collat_ratio(user)
     assert ratio >= MIN_COLLAT_RATIO # dev: [cdp] position unhealthy
     paid: uint256 = amount * (PRECISION - self._redemption_fee(ratio)) // self._price()
@@ -411,17 +397,18 @@ def _redeem(user: address, amount: uint256, min_paid: uint256) -> uint256:
     self.collateral[user] -= paid
     erc20._burn(msg.sender, amount)
     log Redeem(redeemer=msg.sender, user=user, amount=amount, paid=paid)
+    raw_call(msg.sender, b"", value=paid)
     return paid
 
 
-# @dev Burns `amount` mSTABLE of bad debt from `msg.sender` and
-# takes its value in collateral from the reserve, at the
+# @dev Burns `amount` mSTABLE of bad debt from the caller and
+# pays them its value in native coin from the reserve, at the
 # oracle price, less `SWAP_FEE`, which stays in the reserve.
-# Returns the collateral owed, which the caller sends.
-@internal
-def _cover_bad_debt(amount: uint256) -> uint256:
+# Returns the collateral paid, in wei.
+@external
+def cover_bad_debt(amount: uint256) -> uint256:
+    assert amount > 0 # dev: [cdp] amount must be greater than zero (0).
     self._accrue()
-    assert amount > 0 # dev: [cdp] zero cover
     assert amount <= self.bad_debt # dev: [cdp] cover exceeds bad debt
     paid: uint256 = amount * (PRECISION - SWAP_FEE) // self._price()
     assert paid <= self.reserve # dev: [cdp] not enough reserve
@@ -429,16 +416,19 @@ def _cover_bad_debt(amount: uint256) -> uint256:
     self.reserve -= paid
     erc20._burn(msg.sender, amount)
     log CoverBadDebt(caller=msg.sender, amount=amount, paid=paid)
+    raw_call(msg.sender, b"", value=paid)
     return paid
 
 
-# @dev Sells surplus mSTABLE to `msg.sender` for `paid` base units
-# of collateral, already received, at the oracle price, less
-# `SWAP_FEE`. Interest is minted to the surplus, so this is
-# how it reaches borrowers who need it to repay. The collateral
-# paid is kept in the reserve. Returns the mSTABLE bought.
-@internal
-def _buy_surplus(paid: uint256) -> uint256:
+# @dev Sells surplus mSTABLE to the caller for the sent native
+# coin, at the oracle price, less `SWAP_FEE`. Interest is
+# minted to the surplus, so this is how it reaches borrowers
+# who need it to repay. The coin paid is kept in the reserve.
+# Returns the mSTABLE bought.
+@payable
+@external
+def buy_surplus() -> uint256:
+    paid: uint256 = msg.value
     self._accrue()
     bought: uint256 = paid * self._price() // PRECISION * (PRECISION - SWAP_FEE) // PRECISION
     assert bought > 0 # dev: [cdp] zero purchase
@@ -447,6 +437,16 @@ def _buy_surplus(paid: uint256) -> uint256:
     erc20._transfer(self, msg.sender, bought)
     log BuySurplus(buyer=msg.sender, paid=paid, amount=bought)
     return bought
+
+
+# @dev Credits `amount` wei, already received, to `user`.
+# `deposit` and plain native coin transfers to the contract
+# wrapping this module both land here.
+@internal
+def _deposit(user: address, amount: uint256):
+    assert amount > 0 # dev: [cdp] zero deposit
+    self.collateral[user] += amount
+    log Deposit(user=user, amount=amount)
 
 
 # @dev Brings `rate_index` up to date and mints the
@@ -516,9 +516,7 @@ def _debt(user: address) -> uint256:
     return (self.debt_shares[user] * self._rate_index() + PRECISION - 1) // PRECISION
 
 
-# @dev The 1e18-scaled FIAT value of 1e18 base units of
-# the collateral. For 18-decimal collateral this is its
-# FIAT price at 18 decimals.
+# @dev The FIAT price of the native coin, 1e18-scaled.
 @view
 @internal
 def _price() -> uint256:

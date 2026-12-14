@@ -4,7 +4,7 @@
 @title mUSD: stablecoin backed by the native coin
 @custom:contract-name mUSD
 @notice The CDP engine lives in the token itself, through the
-        `cdp_native` module. Users lock the chain's native coin
+        `cdp` module. Users lock the chain's native coin
         via `deposit` or a plain transfer, and mint mUSD
         against it at a minimum 150% collateral ratio.
 @license GNU Affero General Public License v3.0 only
@@ -50,16 +50,45 @@ from modules.tokens import erc20
 initializes: erc20[ownable := ow]
 
 
-# @dev We import and initialise the `cdp_native` module.
-from modules.cdp import cdp_native
-initializes: cdp_native
+# @dev We import and initialise the `cdp` module,
+# which holds the positions and their accounting.
+from modules.cdp import cdp
+initializes: cdp[erc20 := erc20]
 
 
-# @dev We export all `external` functions
-# from the `erc20` and `cdp_native` modules.
+# @dev We export all `external` functions from the
+# `erc20` module, and the `external` functions and
+# public getters of the `cdp` module.
 exports: (
     erc20.__interface__,
-    cdp_native.__interface__,
+    cdp.deposit,
+    cdp.withdraw,
+    cdp.mint,
+    cdp.burn,
+    cdp.liquidate,
+    cdp.redeem,
+    cdp.cover_bad_debt,
+    cdp.buy_surplus,
+    cdp.debt,
+    cdp.surplus,
+    cdp.collat_ratio,
+    cdp.MIN_COLLAT_RATIO,
+    cdp.SEQUENCER_GRACE_PERIOD,
+    cdp.LIQUIDATION_PENALTY,
+    cdp.REDEMPTION_FEE,
+    cdp.SWAP_FEE,
+    cdp.MAX_STABILITY_FEE,
+    cdp.ORACLE,
+    cdp.ORACLE_TIMEOUT,
+    cdp.SEQUENCER_UPTIME_FEED,
+    cdp.STABILITY_FEE,
+    cdp.collateral,
+    cdp.debt_shares,
+    cdp.total_debt_shares,
+    cdp.rate_index,
+    cdp.last_accrual,
+    cdp.reserve,
+    cdp.bad_debt,
 )
 
 
@@ -78,11 +107,11 @@ def __init__(
 ):
     ow.__init__()
     erc20.__init__(name_, symbol_, decimals_, name_eip712_, version_eip712_)
-    cdp_native.__init__(oracle, oracle_timeout_, sequencer_uptime_feed_, stability_fee_)
+    cdp.__init__(oracle, oracle_timeout_, sequencer_uptime_feed_, stability_fee_)
 
 
 # @dev Plain native coin transfers are treated as deposits.
 @payable
 @external
 def __default__():
-    cdp_native._deposit(msg.sender, msg.value)
+    cdp._deposit(msg.sender, msg.value)

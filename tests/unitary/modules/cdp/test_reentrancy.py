@@ -19,7 +19,7 @@ from tests.utils.constants import (
     PRECISION,
     YEAR,
 )
-from tests.utils.helpers import deploy_cdp_native, to_feed_price
+from tests.utils.helpers import deploy_cdp, to_feed_price
 
 # The default position is at 140% here: partially liquidatable.
 PARTIAL_PRICE = to_feed_price(1400)
@@ -107,7 +107,7 @@ def test_cover_bad_debt_reentry_reverts(oracle, borrower, liquidator, recipient)
     # A year of interest, sold for ETH, fills the reserve; then a position
     # goes insolvent with no surplus left to absorb it.
     oracle.set_answer(ETH_USD_PRICE)
-    cdp = deploy_cdp_native(oracle.address, fee=MAX_STABILITY_FEE)
+    cdp = deploy_cdp(oracle.address, fee=MAX_STABILITY_FEE)
     cdp.deposit(value=20 * ETH, sender=recipient)
     cdp.mint(10_000 * ETH, sender=recipient)
     cdp.transfer(liquidator, 2_000 * ETH, sender=recipient)

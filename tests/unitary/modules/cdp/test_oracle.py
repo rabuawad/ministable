@@ -11,7 +11,7 @@ from tests.utils.constants import (
     POSITION_DEBT,
     SEQUENCER_GRACE_PERIOD,
 )
-from tests.utils.helpers import deploy_cdp_native, max_mintable, to_feed_price
+from tests.utils.helpers import deploy_cdp, max_mintable, to_feed_price
 
 SEQUENCER_UP = 0
 SEQUENCER_DOWN = 1
@@ -74,11 +74,11 @@ def test_collat_ratio_view_reverts_on_bad_price(cdp, oracle, borrower_position):
 
 def test_zero_oracle_timeout_reverts(oracle):
     with boa.reverts(dev="[cdp] zero oracle timeout"):
-        deploy_cdp_native(oracle.address, timeout=0)
+        deploy_cdp(oracle.address, timeout=0)
 
 
 def test_custom_oracle_timeout(oracle, borrower):
-    cdp = deploy_cdp_native(oracle.address, timeout=2 * ORACLE_TIMEOUT)
+    cdp = deploy_cdp(oracle.address, timeout=2 * ORACLE_TIMEOUT)
     cdp.deposit(value=ETH, sender=borrower)
     boa.env.time_travel(seconds=2 * ORACLE_TIMEOUT)
 
@@ -96,7 +96,7 @@ def test_custom_oracle_timeout(oracle, borrower):
 def test_feed_decimals_price_the_same(borrower, decimals):
     """$2000 reads as $2000 whatever the feed's decimals."""
     feed = MOCK_AGGREGATOR.deploy(to_feed_price(2000, decimals), decimals)
-    cdp = deploy_cdp_native(feed.address)
+    cdp = deploy_cdp(feed.address)
     limit = max_mintable(POSITION_COLLATERAL, to_feed_price(2000, decimals), decimals)
     assert limit == max_mintable(POSITION_COLLATERAL, ETH_USD_PRICE)
 
@@ -112,7 +112,7 @@ def test_feed_with_more_than_18_decimals_reverts():
     feed = MOCK_AGGREGATOR.deploy(to_feed_price(2000, 19), 19)
 
     with boa.reverts(dev="[cdp] unsupported oracle decimals"):
-        deploy_cdp_native(feed.address)
+        deploy_cdp(feed.address)
 
 
 # ================= L2 sequencer =================
@@ -129,7 +129,7 @@ def sequencer():
 @pytest.fixture
 def l2_cdp(oracle, sequencer, borrower):
     oracle.set_answer(ETH_USD_PRICE)
-    cdp = deploy_cdp_native(oracle.address, sequencer=sequencer.address)
+    cdp = deploy_cdp(oracle.address, sequencer=sequencer.address)
     cdp.deposit(value=POSITION_COLLATERAL, sender=borrower)
     cdp.mint(POSITION_DEBT, sender=borrower)
     return cdp
