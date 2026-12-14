@@ -11,12 +11,8 @@
 from modules.cdp.interfaces import IAggregatorV3
 
 
-from snekmate.auth import ownable as ow
-initializes: ow
-
-
 from modules.tokens import erc20
-initializes: erc20[ownable := ow]
+initializes: erc20
 
 
 from modules.cdp import cdp
@@ -34,14 +30,7 @@ exports: (
     cdp.cover_bad_debt,
     cdp.buy_surplus,
     cdp.debt,
-    cdp.surplus,
     cdp.collat_ratio,
-    cdp.MIN_COLLAT_RATIO,
-    cdp.SEQUENCER_GRACE_PERIOD,
-    cdp.LIQUIDATION_PENALTY,
-    cdp.REDEMPTION_FEE,
-    cdp.SWAP_FEE,
-    cdp.MAX_STABILITY_FEE,
     cdp.ORACLE,
     cdp.ORACLE_TIMEOUT,
     cdp.SEQUENCER_UPTIME_FEED,
@@ -64,6 +53,5 @@ def __init__(
     sequencer_uptime_feed_: IAggregatorV3,
     stability_fee_: uint256,
 ):
-    ow.__init__()
     erc20.__init__("ministable", "mUSD", 18, "ministable", "1")
     cdp.__init__(oracle, oracle_timeout_, sequencer_uptime_feed_, stability_fee_)

@@ -57,8 +57,9 @@ contract holds the collateral, tracks positions and mints/burns mUSD.
   much for a contract this small. Instead the fee rises with the position's
   ratio: 0.5% at 150%, plus 1% per 100% above it, capped at 5% from 600%. A
   redeemer pays least for the riskiest positions, so those are redeemed first,
-  and safer borrowers keep more when they are redeemed. `min_paid` (default 0)
-  reverts the call if the borrower adds collateral first and the fee rises.
+  and safer borrowers keep more when they are redeemed. `min_paid` (must be
+  greater than zero) reverts the call if the borrower adds collateral first and
+  the fee rises.
 - **Token:** ERC-20 + EIP-2612 permit, 18 decimals.
 
 | Function | Description |
@@ -73,7 +74,7 @@ contract holds the collateral, tracks positions and mints/burns mUSD.
 | `buy_surplus()` | Buy surplus mUSD with the sent native coin at the oracle price, less 0.5% |
 | `collat_ratio(user)` | 1e18-scaled collateral ratio (`1.5e18` = 150%) |
 | `collateral(user)` / `debt(user)` | Position state (`debt` includes interest) |
-| `surplus()` / `reserve()` / `bad_debt()` | Protocol-held mUSD (unsold interest), native coin (from surplus sales) and unbacked mUSD |
+| `balanceOf(mUSD)` / `reserve()` / `bad_debt()` | Protocol-held mUSD (unsold interest), native coin (from surplus sales) and unbacked mUSD |
 
 ## Quickstart
 

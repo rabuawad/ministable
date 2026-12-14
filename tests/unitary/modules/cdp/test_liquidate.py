@@ -236,7 +236,7 @@ def _wait(oracle, seconds, price=ETH_USD_PRICE):
 def test_surplus_absorbs_bad_debt(fee_cdp, oracle, borrower, liquidator):
     _wait(oracle, YEAR, INSOLVENT_PRICE)
     fee_cdp.mint(0, sender=liquidator)
-    surplus = fee_cdp.surplus()
+    surplus = fee_cdp.balanceOf(fee_cdp.address)
     assert surplus > 1000 * ETH  # ~10% of 11,000 mUSD
 
     fee_cdp.liquidate(borrower, MAX_UINT256, sender=liquidator)
@@ -246,7 +246,7 @@ def test_surplus_absorbs_bad_debt(fee_cdp, oracle, borrower, liquidator):
     assert written_off > 0
     assert settled == written_off
     assert fee_cdp.bad_debt() == 0
-    assert fee_cdp.surplus() == surplus - written_off
+    assert fee_cdp.balanceOf(fee_cdp.address) == surplus - written_off
 
 
 def test_later_interest_pays_down_bad_debt(fee_cdp, oracle, borrower, liquidator):
@@ -254,20 +254,20 @@ def test_later_interest_pays_down_bad_debt(fee_cdp, oracle, borrower, liquidator
     fee_cdp.liquidate(borrower, MAX_UINT256, sender=liquidator)
     bad_debt = fee_cdp.bad_debt()
     assert bad_debt > 0
-    assert fee_cdp.surplus() == 0
+    assert fee_cdp.balanceOf(fee_cdp.address) == 0
 
     _wait(oracle, YEAR // 12, INSOLVENT_PRICE)
     fee_cdp.mint(0, sender=liquidator)  # any accruing call settles
 
     assert fee_cdp.bad_debt() < bad_debt
-    assert fee_cdp.surplus() == 0
+    assert fee_cdp.balanceOf(fee_cdp.address) == 0
 
 
 def test_cover_bad_debt_from_reserve(fee_cdp, oracle, borrower, liquidator, recipient):
     # Interest is sold for ETH, filling the reserve.
     _wait(oracle, YEAR)
     fee_cdp.mint(0, sender=recipient)
-    eth_paid = fee_cdp.surplus() * PRECISION // (ETH_USD_PRICE * 10**10)
+    eth_paid = fee_cdp.balanceOf(fee_cdp.address) * PRECISION // (ETH_USD_PRICE * 10**10)
     fee_cdp.buy_surplus(value=eth_paid, sender=recipient)
     reserve = fee_cdp.reserve()
 

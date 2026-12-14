@@ -23,20 +23,18 @@ from tests.utils.helpers import deploy_stable, filter_logs, max_mintable, to_fee
 # Every external function and getter of the deployed contract. A change here
 # changes what users and integrators can call, so it should be deliberate.
 EXPECTED_FUNCTIONS = {
-    # ERC-20, EIP-2612, EIP-5267, ownable
+    # ERC-20, EIP-2612, EIP-5267
     "DOMAIN_SEPARATOR", "allowance", "approve", "balanceOf", "decimals",
-    "eip712Domain", "name", "nonces", "owner", "permit", "symbol",
+    "eip712Domain", "name", "nonces", "permit", "symbol",
     "totalSupply", "transfer", "transferFrom",
     # CDP actions
     "burn", "buy_surplus", "cover_bad_debt", "deposit", "liquidate", "mint",
     "redeem", "withdraw",
     # CDP views
     "bad_debt", "collat_ratio", "collateral", "debt", "debt_shares",
-    "last_accrual", "rate_index", "reserve", "surplus", "total_debt_shares",
-    # Parameters
-    "LIQUIDATION_PENALTY", "MAX_STABILITY_FEE", "MIN_COLLAT_RATIO", "ORACLE",
-    "ORACLE_TIMEOUT", "REDEMPTION_FEE", "SEQUENCER_GRACE_PERIOD",
-    "SEQUENCER_UPTIME_FEED", "STABILITY_FEE", "SWAP_FEE",
+    "last_accrual", "rate_index", "reserve", "total_debt_shares",
+    # Deployment parameters
+    "ORACLE", "ORACLE_TIMEOUT", "SEQUENCER_UPTIME_FEED", "STABILITY_FEE",
 }
 
 
@@ -162,18 +160,16 @@ def test_exact_external_interface(stable):
     functions = [x["name"] for x in stable.abi if x["type"] == "function"]
 
     assert set(functions) == EXPECTED_FUNCTIONS
-    # `redeem` has an overload for its default `min_paid`; nothing else does.
-    assert sorted(f for f in functions if functions.count(f) > 1) == ["redeem", "redeem"]
+    assert [f for f in functions if functions.count(f) > 1] == []
 
 
 def test_has_no_admin_functions(stable):
-    """The owner exists only as the deployer's record: nothing can change
-    the parameters, pause, or move funds after deployment."""
+    """Nothing can change the parameters, pause, or move funds after deployment."""
     functions = {x["name"] for x in stable.abi if x["type"] == "function"}
 
     assert not functions & {
-        "transfer_ownership", "renounce_ownership", "set_oracle", "pause",
-        "set_stability_fee", "sweep", "upgrade",
+        "owner", "transfer_ownership", "renounce_ownership", "set_oracle",
+        "pause", "set_stability_fee", "sweep", "upgrade",
     }
 
 
@@ -193,7 +189,6 @@ def test_constructor_parameters(admin, value):
     assert stable.ORACLE_TIMEOUT() == 2400
     assert stable.SEQUENCER_UPTIME_FEED() == sequencer.address
     assert stable.STABILITY_FEE() == MAX_STABILITY_FEE
-    assert stable.owner() == admin
     assert stable.totalSupply() == 0
     assert boa.env.get_balance(stable.address) == value
     assert stable.collateral(admin) == stable.reserve() == 0

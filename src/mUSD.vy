@@ -8,7 +8,7 @@
         via `deposit` or a plain transfer, and mint mUSD
         against it at a minimum 150% collateral ratio.
 @license GNU Affero General Public License v3.0 only
-@author rafael-abuawad
+@author rabuawad
 """
 
 
@@ -40,14 +40,9 @@ implements: IERC5267
 from modules.cdp.interfaces import IAggregatorV3
 
 
-# @dev We import and initialise the `ownable` module.
-from snekmate.auth import ownable as ow
-initializes: ow
-
-
 # @dev We import and initialise the `erc20` module.
 from modules.tokens import erc20
-initializes: erc20[ownable := ow]
+initializes: erc20
 
 
 # @dev We import and initialise the `cdp` module,
@@ -70,14 +65,7 @@ exports: (
     cdp.cover_bad_debt,
     cdp.buy_surplus,
     cdp.debt,
-    cdp.surplus,
     cdp.collat_ratio,
-    cdp.MIN_COLLAT_RATIO,
-    cdp.SEQUENCER_GRACE_PERIOD,
-    cdp.LIQUIDATION_PENALTY,
-    cdp.REDEMPTION_FEE,
-    cdp.SWAP_FEE,
-    cdp.MAX_STABILITY_FEE,
     cdp.ORACLE,
     cdp.ORACLE_TIMEOUT,
     cdp.SEQUENCER_UPTIME_FEED,
@@ -105,7 +93,6 @@ def __init__(
     sequencer_uptime_feed_: IAggregatorV3,
     stability_fee_: uint256,
 ):
-    ow.__init__()
     erc20.__init__(name_, symbol_, decimals_, name_eip712_, version_eip712_)
     cdp.__init__(oracle, oracle_timeout_, sequencer_uptime_feed_, stability_fee_)
 

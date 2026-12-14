@@ -19,10 +19,6 @@ def test_initial_supply_is_zero(musd):
     assert musd.totalSupply() == 0
 
 
-def test_deployer_is_owner(musd, admin):
-    assert musd.owner() == admin
-
-
 def test_eip712_domain(musd):
     _, name, version, _, verifying_contract, _, _ = musd.eip712Domain()
     assert name == "ministable"

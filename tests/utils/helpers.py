@@ -60,7 +60,7 @@ def max_mintable(
 
 
 def redemption_fee(ratio: int) -> int:
-    """1e18-scaled redemption fee for a position at `ratio` (mirrors `_redemption_fee`)."""
+    """1e18-scaled redemption fee for a position at `ratio` (mirrors `redeem`)."""
     return min(
         REDEMPTION_FEE + (ratio - MIN_COLLAT_RATIO) * REDEMPTION_FEE_SLOPE // PRECISION,
         MAX_REDEMPTION_FEE,

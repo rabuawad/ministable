@@ -252,6 +252,9 @@ class SolvencyMachine(RuleBasedStateMachine):
         if amount == 0:
             with boa.reverts(dev="[cdp] amount must be greater than zero (0)."):
                 self.cdp.redeem(user, amount, 1, sender=redeemer)
+        elif debt == 0:
+            with boa.reverts(dev="[cdp] repay exceeds debt"):
+                self.cdp.redeem(user, amount, 1, sender=redeemer)
         elif self._ratio(collateral, debt) < MIN_COLLAT_RATIO:
             with boa.reverts(dev="[cdp] position unhealthy"):
                 self.cdp.redeem(user, amount, 1, sender=redeemer)
@@ -432,7 +435,7 @@ class SolvencyMachine(RuleBasedStateMachine):
     @invariant()
     def model_matches_contract(self):
         assert self.cdp.rate_index() == self.index
-        assert self.cdp.surplus() == self.surplus
+        assert self.cdp.balanceOf(self.cdp.address) == self.surplus
         assert self.cdp.reserve() == self.reserve
         assert self.cdp.bad_debt() == self.bad_debt
         for actor in self.collateral:

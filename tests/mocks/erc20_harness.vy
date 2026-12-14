@@ -7,12 +7,8 @@
 """
 
 
-from snekmate.auth import ownable as ow
-initializes: ow
-
-
 from modules.tokens import erc20
-initializes: erc20[ownable := ow]
+initializes: erc20
 
 
 exports: erc20.__interface__
@@ -26,7 +22,6 @@ def __init__(
     name_eip712_: String[50],
     version_eip712_: String[20],
 ):
-    ow.__init__()
     erc20.__init__(name_, symbol_, decimals_, name_eip712_, version_eip712_)
 
 

@@ -118,7 +118,8 @@ def test_cover_bad_debt_reentry_reverts(oracle, borrower, liquidator, recipient)
     oracle.set_answer(ETH_USD_PRICE)
     cdp.mint(0, sender=recipient)
     cdp.buy_surplus(
-        value=cdp.surplus() * PRECISION // (ETH_USD_PRICE * 10**10), sender=recipient
+        value=cdp.balanceOf(cdp.address) * PRECISION // (ETH_USD_PRICE * 10**10),
+        sender=recipient,
     )
     oracle.set_answer(INSOLVENT_PRICE)
     cdp.liquidate(borrower, MAX_UINT256, sender=liquidator)

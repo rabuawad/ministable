@@ -49,7 +49,6 @@ def test_fee_above_cap_reverts(oracle):
 
 def test_parameters(fee_cdp):
     assert fee_cdp.STABILITY_FEE() == MAX_STABILITY_FEE
-    assert fee_cdp.MAX_STABILITY_FEE() == MAX_STABILITY_FEE
     assert fee_cdp.rate_index() == PRECISION
 
 
@@ -67,10 +66,10 @@ def test_accrual_mints_interest_to_surplus(fee_cdp, oracle, fee_position):
     logs = filter_logs(fee_cdp, "Accrue")
 
     interest = fee_cdp.debt(fee_position) - POSITION_DEBT
+    surplus = fee_cdp.balanceOf(fee_cdp.address)
     assert fee_cdp.rate_index() == _index_after(YEAR)
-    assert interest - 1 <= fee_cdp.surplus() <= interest
-    assert fee_cdp.balanceOf(fee_cdp.address) == fee_cdp.surplus()
-    assert logs[0].amount == fee_cdp.surplus()
+    assert interest - 1 <= surplus <= interest
+    assert logs[0].amount == surplus
 
 
 def test_debt_free_position_does_not_accrue(fee_cdp, oracle, borrower):
@@ -79,7 +78,7 @@ def test_debt_free_position_does_not_accrue(fee_cdp, oracle, borrower):
     fee_cdp.withdraw(ETH, sender=borrower)
 
     assert fee_cdp.debt(borrower) == 0
-    assert fee_cdp.surplus() == 0
+    assert fee_cdp.balanceOf(fee_cdp.address) == 0
 
 
 def test_interest_lowers_collat_ratio(fee_cdp, oracle, fee_position):
@@ -136,7 +135,7 @@ def test_burn_more_than_debt_reverts(fee_cdp, fee_position):
 def test_buy_surplus(fee_cdp, oracle, fee_position, recipient):
     _wait(oracle, YEAR)
     fee_cdp.mint(0, sender=fee_position)
-    surplus = fee_cdp.surplus()
+    surplus = fee_cdp.balanceOf(fee_cdp.address)
     eth = ETH // 100  # $20 at $2000
 
     out = fee_cdp.buy_surplus(value=eth, sender=recipient)
@@ -145,7 +144,7 @@ def test_buy_surplus(fee_cdp, oracle, fee_position, recipient):
     # $20 of mUSD, less the 0.5% swap fee.
     assert out == 20 * ETH * (PRECISION - SWAP_FEE) // PRECISION
     assert fee_cdp.balanceOf(recipient) == out
-    assert fee_cdp.surplus() == surplus - out
+    assert fee_cdp.balanceOf(fee_cdp.address) == surplus - out
     assert fee_cdp.reserve() == eth
     assert (log.buyer, log.paid, log.amount) == (recipient, eth, out)
 
@@ -167,4 +166,4 @@ def test_interest_free_deployment_never_accrues(cdp, oracle, borrower_position):
     cdp.mint(0, sender=borrower_position)
 
     assert cdp.debt(borrower_position) == POSITION_DEBT
-    assert cdp.surplus() == 0
+    assert cdp.balanceOf(cdp.address) == 0

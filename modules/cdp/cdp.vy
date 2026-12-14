@@ -19,7 +19,7 @@
         Collateral is sent with `raw_call` only after the
         accounting is done.
 @license GNU Affero General Public License v3.0 only
-@author rafael-abuawad
+@author rabuawad
 """
 
 
@@ -36,46 +36,46 @@ uses: erc20
 
 
 # @dev Minimum collateral ratio, 1e18-scaled (150%).
-MIN_COLLAT_RATIO: public(constant(uint256)) = 15 * 10**17
+MIN_COLLAT_RATIO: constant(uint256) = 15 * 10**17
 
 
 # @dev Time the L2 sequencer must have been back up
 # before prices are trusted again, in seconds.
-SEQUENCER_GRACE_PERIOD: public(constant(uint256)) = 3600
+SEQUENCER_GRACE_PERIOD: constant(uint256) = 3600
 
 
 # @dev Collateral a liquidator receives per mSTABLE repaid, valued
 # at the oracle price, 1e18-scaled (110%: a 10% bonus).
-LIQUIDATION_PENALTY: public(constant(uint256)) = 11 * 10**17
+LIQUIDATION_PENALTY: constant(uint256) = 11 * 10**17
 
 
 # @dev Share of a redemption's collateral left with the borrower
 # whose position is redeemed, at a 150% ratio, 1e18-scaled (0.5%).
 # The fee rises with the ratio, so redeemers reach for the riskiest
 # positions first and safer borrowers are paid more when redeemed.
-REDEMPTION_FEE: public(constant(uint256)) = 5 * 10**15
+REDEMPTION_FEE: constant(uint256) = 5 * 10**15
 
 
 # @dev Extra redemption fee per 100% of collateral ratio above
 # `MIN_COLLAT_RATIO`, 1e18-scaled (1%).
-REDEMPTION_FEE_SLOPE: public(constant(uint256)) = 10**16
+REDEMPTION_FEE_SLOPE: constant(uint256) = 10**16
 
 
 # @dev Cap on the redemption fee, reached at a 600% ratio,
 # 1e18-scaled (5%). It keeps every healthy position redeemable,
 # so the peg floor never drops below $0.95.
-MAX_REDEMPTION_FEE: public(constant(uint256)) = 5 * 10**16
+MAX_REDEMPTION_FEE: constant(uint256) = 5 * 10**16
 
 
 # @dev Spread the protocol keeps when it sells surplus mSTABLE or pays
 # reserve collateral for bad debt, 1e18-scaled (0.5%). Without it,
 # a caller trades at a lagging oracle price and takes the lag.
-SWAP_FEE: public(constant(uint256)) = 5 * 10**15
+SWAP_FEE: constant(uint256) = 5 * 10**15
 
 
 # @dev Largest allowed stability fee: 10% a year, as a
 # 1e18-scaled per-second rate.
-MAX_STABILITY_FEE: public(constant(uint256)) = 10**17 // (365 * 86400)
+MAX_STABILITY_FEE: constant(uint256) = 10**17 // (365 * 86400)
 
 
 # @dev Constant to calculate the precision.
@@ -267,7 +267,8 @@ def withdraw(amount: uint256):
 @external
 def mint(amount: uint256):
     self._accrue()
-    shares: uint256 = self._shares_up(amount)
+    index: uint256 = self.rate_index
+    shares: uint256 = (amount * PRECISION + index - 1) // index
     self.debt_shares[msg.sender] += shares
     self.total_debt_shares += shares
     assert self._collat_ratio(msg.sender) >= MIN_COLLAT_RATIO # dev: [cdp] undercollateralized
@@ -279,7 +280,7 @@ def mint(amount: uint256):
 @external
 def burn(amount: uint256):
     self._accrue()
-    self._repay(msg.sender, amount)
+    self._repay(msg.sender, amount, self._debt(msg.sender))
     erc20._burn(msg.sender, amount)
     log Burn(user=msg.sender, amount=amount)
 
@@ -289,14 +290,6 @@ def burn(amount: uint256):
 @external
 def debt(user: address) -> uint256:
     return self._debt(user)
-
-
-# @dev Returns the mSTABLE held by the protocol: interest not
-# yet sold or spent on bad debt.
-@view
-@external
-def surplus() -> uint256:
-    return erc20.balanceOf[self]
 
 
 # @dev Returns the 1e18-scaled collateral ratio of `user`.
@@ -324,16 +317,18 @@ def collat_ratio(user: address) -> uint256:
 # so it would only add to the bad debt that mSTABLE holders carry.
 @external
 def liquidate(user: address, max_repay: uint256) -> uint256:
-    assert user != empty(address) # dev: [cdp] cannot liquidate the zero address.
     assert max_repay > 0 # dev: [cdp] max repay amount must be greater than zero (0).
     self._accrue()
-    assert self._collat_ratio(user) < MIN_COLLAT_RATIO # dev: [cdp] position healthy
-    p: uint256 = self._price()
     d: uint256 = self._debt(user)
+    assert d > 0 # dev: [cdp] position healthy
+    p: uint256 = self._price()
     c: uint256 = self.collateral[user]
-    # @dev FIAT value of the collateral, 1e36-scaled. Floored
-    # as in `_collat_ratio`, so `needed` below is positive.
-    value: uint256 = c * p // PRECISION * PRECISION
+    # @dev FIAT value of the collateral, 1e18-scaled (`usd`) and
+    # 1e36-scaled (`value`). Floored as in `_collat_ratio`, so
+    # `needed` below is positive.
+    usd: uint256 = c * p // PRECISION
+    value: uint256 = usd * PRECISION
+    assert value // d < MIN_COLLAT_RATIO # dev: [cdp] position healthy
 
     repay: uint256 = 0
     seized: uint256 = 0
@@ -349,17 +344,13 @@ def liquidate(user: address, max_repay: uint256) -> uint256:
         needed: uint256 = MIN_COLLAT_RATIO * (d + debt_margin) - value + PRECISION
         step: uint256 = MIN_COLLAT_RATIO - LIQUIDATION_PENALTY
         repay = min(min((needed + step - 1) // step, d), max_repay)
-        assert repay > 0 # dev: [cdp] zero repay
-        seized = min(repay * LIQUIDATION_PENALTY // p, c)
-        self._repay(user, repay)
+        seized = repay * LIQUIDATION_PENALTY // p
+        self._repay(user, repay, d)
     else:
-        if value >= d * PRECISION:
-            repay = d
-        else:
-            # @dev Par, not 110%: `written_off` is then the true
-            # shortfall, and the payout is continuous with the
-            # `repay = d` case above at exactly 100%.
-            repay = value // PRECISION
+        # @dev Par, not 110%: `written_off` is then the true
+        # shortfall, and the payout is continuous with the
+        # `repay = d` case at exactly 100%.
+        repay = min(d, usd)
         assert max_repay >= repay # dev: [cdp] repay too small
         seized = c
         written_off = d - repay
@@ -384,16 +375,26 @@ def liquidate(user: address, max_repay: uint256) -> uint256:
 # least one debt share. Reverts if the collateral paid is
 # below `min_paid`. Returns the collateral paid, in wei.
 @external
-def redeem(user: address, amount: uint256, min_paid: uint256 = 0) -> uint256:
-    assert user != empty(address) # dev: [cdp] cannot redeem the zero address.
+def redeem(user: address, amount: uint256, min_paid: uint256) -> uint256:
     assert amount > 0 # dev: [cdp] amount must be greater than zero (0).
     assert min_paid > 0 # dev: [cdp] min paid amount must be greater than zero (0).
     self._accrue()
-    ratio: uint256 = self._collat_ratio(user)
+    d: uint256 = self._debt(user)
+    assert d > 0 # dev: [cdp] repay exceeds debt
+    p: uint256 = self._price()
+    ratio: uint256 = (self.collateral[user] * p // PRECISION) * PRECISION // d
     assert ratio >= MIN_COLLAT_RATIO # dev: [cdp] position unhealthy
-    paid: uint256 = amount * (PRECISION - self._redemption_fee(ratio)) // self._price()
+    # @dev Fee: `REDEMPTION_FEE` at 150%, plus `REDEMPTION_FEE_SLOPE` per
+    # 100% above it, up to `MAX_REDEMPTION_FEE`. Capped before scaling so
+    # extreme ratios cannot overflow.
+    excess: uint256 = min(
+        ratio - MIN_COLLAT_RATIO,
+        (MAX_REDEMPTION_FEE - REDEMPTION_FEE) * PRECISION // REDEMPTION_FEE_SLOPE,
+    )
+    fee: uint256 = REDEMPTION_FEE + excess * REDEMPTION_FEE_SLOPE // PRECISION
+    paid: uint256 = amount * (PRECISION - fee) // p
     assert paid >= min_paid # dev: [cdp] slippage
-    self._repay(user, amount)
+    self._repay(user, amount, d)
     self.collateral[user] -= paid
     erc20._burn(msg.sender, amount)
     log Redeem(redeemer=msg.sender, user=user, amount=amount, paid=paid)
@@ -476,12 +477,11 @@ def _settle():
     log Settle(amount=amount)
 
 
-# @dev Cuts `user`'s debt by `amount` mSTABLE. Repaying the
-# whole debt clears every share; a partial repay rounds the
-# shares removed down. A positive repayment must retire at least one share.
+# @dev Cuts `user`'s debt (currently `d`) by `amount` mSTABLE. Repaying
+# the whole debt clears every share; a partial repay rounds the shares
+# removed down. A positive repayment must retire at least one share.
 @internal
-def _repay(user: address, amount: uint256):
-    d: uint256 = self._debt(user)
+def _repay(user: address, amount: uint256, d: uint256):
     assert amount <= d # dev: [cdp] repay exceeds debt
     shares: uint256 = self.debt_shares[user]
     if amount < d:
@@ -500,15 +500,6 @@ def _rate_index() -> uint256:
     return self.rate_index + self.rate_index * STABILITY_FEE * elapsed // PRECISION
 
 
-# @dev Shares that represent `amount` mSTABLE of new debt,
-# rounded up in the protocol's favour.
-@view
-@internal
-def _shares_up(amount: uint256) -> uint256:
-    index: uint256 = self.rate_index
-    return (amount * PRECISION + index - 1) // index
-
-
 # @dev `user`'s debt in mSTABLE, rounded up.
 @view
 @internal
@@ -516,42 +507,30 @@ def _debt(user: address) -> uint256:
     return (self.debt_shares[user] * self._rate_index() + PRECISION - 1) // PRECISION
 
 
-# @dev The FIAT price of the native coin, 1e18-scaled.
+# @dev The FIAT price of the native coin, 1e18-scaled. Reverts while
+# the L2 sequencer is down, and for `SEQUENCER_GRACE_PERIOD` seconds
+# after it comes back, so positions aren't liquidated on prices users
+# could not react to.
 @view
 @internal
 def _price() -> uint256:
-    if SEQUENCER_UPTIME_FEED.address != empty(address):
-        self._check_sequencer()
-
     round_id: uint80 = 0
     answer: int256 = 0
     started_at: uint256 = 0
     updated_at: uint256 = 0
     answered_in_round: uint80 = 0
+    if SEQUENCER_UPTIME_FEED.address != empty(address):
+        round_id, answer, started_at, updated_at, answered_in_round = staticcall SEQUENCER_UPTIME_FEED.latestRoundData()
+        # @dev 0 means up, 1 means down.
+        assert answer == 0 # dev: [cdp] sequencer down
+        # @dev Arbitrum reports 0 before the feed is initialised.
+        assert started_at > 0 # dev: [cdp] sequencer down
+        assert block.timestamp - started_at > SEQUENCER_GRACE_PERIOD # dev: [cdp] sequencer grace period
+
     round_id, answer, started_at, updated_at, answered_in_round = staticcall ORACLE.latestRoundData()
     assert answer > 0 # dev: [cdp] invalid price
     assert block.timestamp - updated_at <= ORACLE_TIMEOUT # dev: [cdp] stale price
     return convert(answer, uint256) * PRICE_SCALE
-
-
-# @dev Reverts while the L2 sequencer is down, and for
-# `SEQUENCER_GRACE_PERIOD` seconds after it comes back,
-# so positions aren't liquidated on prices users could
-# not react to.
-@view
-@internal
-def _check_sequencer():
-    round_id: uint80 = 0
-    answer: int256 = 0
-    started_at: uint256 = 0
-    updated_at: uint256 = 0
-    answered_in_round: uint80 = 0
-    round_id, answer, started_at, updated_at, answered_in_round = staticcall SEQUENCER_UPTIME_FEED.latestRoundData()
-    # @dev 0 means up, 1 means down.
-    assert answer == 0 # dev: [cdp] sequencer down
-    # @dev Arbitrum reports 0 before the feed is initialised.
-    assert started_at > 0 # dev: [cdp] sequencer down
-    assert block.timestamp - started_at > SEQUENCER_GRACE_PERIOD # dev: [cdp] sequencer grace period
 
 
 @view
@@ -562,18 +541,3 @@ def _collat_ratio(user: address) -> uint256:
         return max_value(uint256)
     value: uint256 = self.collateral[user] * self._price() // PRECISION
     return value * PRECISION // d
-
-
-# @dev The 1e18-scaled redemption fee for a position at
-# `ratio`: `REDEMPTION_FEE` at 150%, plus `REDEMPTION_FEE_SLOPE`
-# per 100% above it, up to `MAX_REDEMPTION_FEE`. The excess
-# is capped before it is scaled, so a debt-free position's
-# `max_value(uint256)` ratio cannot overflow.
-@pure
-@internal
-def _redemption_fee(ratio: uint256) -> uint256:
-    excess: uint256 = min(
-        ratio - MIN_COLLAT_RATIO,
-        (MAX_REDEMPTION_FEE - REDEMPTION_FEE) * PRECISION // REDEMPTION_FEE_SLOPE,
-    )
-    return REDEMPTION_FEE + excess * REDEMPTION_FEE_SLOPE // PRECISION

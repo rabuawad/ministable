@@ -78,7 +78,7 @@ def test_partial_burn_must_retire_a_share_after_interest_accrues(oracle, borrowe
     assert stable.debt_shares(borrower) == stable.total_debt_shares() == 2
     assert stable.debt(borrower) == 3
     assert stable.collateral(borrower) == boa.env.get_balance(stable.address) == 1
-    assert stable.surplus() == 0
+    assert stable.balanceOf(stable.address) == 0
 
     # Two base units is the smallest partial payment that removes one share.
     stable.burn(2, sender=borrower)
@@ -171,7 +171,7 @@ def test_one_wei_redemption_checks_minimum_payout(stable, oracle, borrower, reci
     with boa.reverts(dev="[cdp] slippage"):
         stable.redeem(borrower, 1, 2, sender=recipient)
     with boa.reverts(dev="[cdp] min paid amount must be greater than zero (0)."):
-        stable.redeem(borrower, 1, sender=recipient)
+        stable.redeem(borrower, 1, 0, sender=recipient)
 
     assert stable.redeem(borrower, 1, 1, sender=recipient) == 1
     assert boa.env.get_balance(recipient) == initial + 1
@@ -252,7 +252,7 @@ def test_one_wei_surplus_purchase_checks_quote(stable, oracle, borrower, recipie
     oracle.set_answer(to_feed_price(2))
     assert stable.buy_surplus(value=1, sender=recipient) == 1
     assert stable.balanceOf(recipient) == stable.totalSupply() == 1
-    assert stable.surplus() == 0
+    assert stable.balanceOf(stable.address) == 0
     assert stable.reserve() == 1
     assert boa.env.get_balance(stable.address) == stable.collateral(borrower) + 1
     assert boa.env.get_balance(recipient) == initial - 1

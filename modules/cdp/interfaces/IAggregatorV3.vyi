@@ -3,7 +3,7 @@
 @title Chainlink AggregatorV3 Interface Definition
 @custom:contract-name IAggregatorV3
 @license GNU Affero General Public License v3.0 only
-@author rafael-abuawad
+@author rabuawad
 @notice Minimal subset of Chainlink's `AggregatorV3Interface`
         used by ministable to read the native coin's
         USD price.

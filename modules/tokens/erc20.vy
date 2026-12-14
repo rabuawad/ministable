@@ -4,7 +4,7 @@
 @title Modern and Gas-Efficient ERC-20 + EIP-2612 Implementation
 @custom:contract-name erc20
 @license GNU Affero General Public License v3.0 only
-@author rafael-abuawad
+@author rabuawad
 """
 
 
@@ -33,11 +33,6 @@ from snekmate.utils.interfaces import IERC5267
 implements: IERC5267
 
 
-# @dev We import and use the `ownable` module.
-from snekmate.auth import ownable
-uses: ownable
-
-
 # @dev We import the `ecdsa` module.
 # @notice Please note that the `ecdsa` module
 # is stateless and therefore does not require
@@ -50,22 +45,9 @@ from snekmate.utils import eip712_domain_separator
 initializes: eip712_domain_separator
 
 
-# @dev We export (i.e. the runtime bytecode exposes these
-# functions externally, allowing them to be called using
-# the ABI encoding specification) the `external` getter
-# function `owner` from the `ownable` module as well as the
-# function `eip712Domain` from the `eip712_domain_separator`
-# module.
-# @notice Please note that you must always also export (if
-# required by the contract logic) `public` declared `constant`,
-# `immutable`, and state variables, for which Vyper automatically
-# generates an `external` getter function for the variable.
+# @dev We export the `eip712Domain` function from the
+# `eip712_domain_separator` module.
 exports: (
-    # @notice This ERC-20 implementation includes the `transfer_ownership`
-    # and `renounce_ownership` functions, which incorporate
-    # the additional built-in `is_minter` role logic and are
-    # therefore not exported from the `ownable` module.
-    ownable.owner,
     eip712_domain_separator.eip712Domain,
 )
 
@@ -184,43 +166,31 @@ def _transfer(owner: address, to: address, amount: uint256):
     assert owner != empty(address) # dev: [erc20] transfer from the zero address
     assert to != empty(address) # dev: [erc20] transfer to the zero address
 
-    self._before_token_transfer(owner, to, amount)
-
     owner_balanceOf: uint256 = self.balanceOf[owner]
     assert owner_balanceOf >= amount # dev: [erc20] transfer amount exceeds balance
     self.balanceOf[owner] = unsafe_sub(owner_balanceOf, amount)
     self.balanceOf[to] = unsafe_add(self.balanceOf[to], amount)
     log IERC20.Transfer(sender=owner, receiver=to, value=amount)
 
-    self._after_token_transfer(owner, to, amount)
-
 
 @internal
 def _mint(owner: address, amount: uint256):
     assert owner != empty(address) # dev: [erc20] mint to the zero address
 
-    self._before_token_transfer(empty(address), owner, amount)
-
     self.totalSupply += amount
     self.balanceOf[owner] = unsafe_add(self.balanceOf[owner], amount)
     log IERC20.Transfer(sender=empty(address), receiver=owner, value=amount)
-
-    self._after_token_transfer(empty(address), owner, amount)
 
 
 @internal
 def _burn(owner: address, amount: uint256):
     assert owner != empty(address) # dev: [erc20] burn from the zero address
 
-    self._before_token_transfer(owner, empty(address), amount)
-
     account_balance: uint256 = self.balanceOf[owner]
     assert account_balance >= amount # dev: [erc20] burn amount exceeds balance
     self.balanceOf[owner] = unsafe_sub(account_balance, amount)
     self.totalSupply = unsafe_sub(self.totalSupply, amount)
     log IERC20.Transfer(sender=owner, receiver=empty(address), value=amount)
-
-    self._after_token_transfer(owner, empty(address), amount)
 
 
 @internal
@@ -238,46 +208,3 @@ def _spend_allowance(owner: address, spender: address, amount: uint256):
     if current_allowance < max_value(uint256):
         assert current_allowance >= amount # dev: [erc20] insufficient allowance
         self._approve(owner, spender, unsafe_sub(current_allowance, amount))
-
-
-@internal
-def _before_token_transfer(owner: address, to: address, amount: uint256):
-    """
-    @dev Hook that is called before any transfer of tokens.
-         This includes minting and burning.
-    @notice The calling conditions are:
-            - when `owner` and `to` are both non-zero,
-              `amount` of `owner`'s tokens will be
-              transferred to `to`,
-            - when `owner` is zero, `amount` tokens will
-              be minted for `to`,
-            - when `to` is zero, `amount` of `owner`'s
-              tokens will be burned,
-            - `owner` and `to` are never both zero.
-    @param owner The 20-byte owner address.
-    @param to The 20-byte receiver address.
-    @param amount The 32-byte token amount to be transferred.
-    """
-    pass
-
-
-@internal
-def _after_token_transfer(owner: address, to: address, amount: uint256):
-    """
-    @dev Hook that is called after any transfer of tokens.
-         This includes minting and burning.
-    @notice The calling conditions are:
-            - when `owner` and `to` are both non-zero,
-              `amount` of `owner`'s tokens has been
-              transferred to `to`,
-            - when `owner` is zero, `amount` tokens
-              have been minted for `to`,
-            - when `to` is zero, `amount` of `owner`'s
-              tokens have been burned,
-            - `owner` and `to` are never both zero.
-    @param owner The 20-byte owner address.
-    @param to The 20-byte receiver address.
-    @param amount The 32-byte token amount that has
-           been transferred.
-    """
-    pass
