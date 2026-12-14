@@ -38,6 +38,11 @@ uses: erc20
 MIN_COLLAT_RATIO: constant(uint256) = 15 * 10**17
 
 
+# @dev Chainlink L2 sequencer uptime feed answer when the
+# sequencer is up (1 means down).
+SEQUENCER_UP: constant(int256) = 0
+
+
 # @dev Time the L2 sequencer must have been back up
 # before prices are trusted again, in seconds.
 SEQUENCER_GRACE_PERIOD: constant(uint256) = 3600
@@ -397,8 +402,7 @@ def _price() -> uint256:
     answered_in_round: uint80 = 0
     if SEQUENCER_UPTIME_FEED.address != empty(address):
         round_id, answer, started_at, updated_at, answered_in_round = staticcall SEQUENCER_UPTIME_FEED.latestRoundData()
-        # @dev 0 means up, 1 means down.
-        assert answer == 0 # dev: [cdp] sequencer down
+        assert answer == SEQUENCER_UP # dev: [cdp] sequencer down
         # @dev Arbitrum reports 0 before the feed is initialised.
         assert started_at > 0 # dev: [cdp] sequencer down
         assert block.timestamp - started_at > SEQUENCER_GRACE_PERIOD # dev: [cdp] sequencer grace period
