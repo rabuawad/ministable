@@ -12,9 +12,6 @@ MIN_COLLAT_RATIO = 15 * 10**17
 ORACLE_TIMEOUT = 3600
 SEQUENCER_GRACE_PERIOD = 3600
 
-# Largest mint against 1 ETH at $2000 that keeps the ratio >= 150%.
-MAX_MINT_PER_ETH = 2000 * ETH * PRECISION // MIN_COLLAT_RATIO
-
 # Default position opened by the `borrower_position` fixture:
 # 1 ETH collateral, 1000 mUSD debt -> 200% at $2000.
 POSITION_COLLATERAL = ETH
@@ -23,12 +20,11 @@ POSITION_DEBT = 1000 * ETH
 # Price at which the default position sits exactly at 150%.
 LIQUIDATION_PRICE = 1500 * 10**ORACLE_DECIMALS
 
-# Stability fee: 10% a year (the contract's cap), as a per-second rate.
-YEAR = 365 * 86400
-MAX_STABILITY_FEE = 10**17 // YEAR
-
 # A liquidator receives $1.10 of ETH per $1 of debt repaid.
 LIQUIDATION_PENALTY = 11 * 10**17
+
+# One-time fee charged on `mint`, paid from collateral into `reserve` (0.5%).
+MINT_FEE = 5 * 10**15
 
 # Share of a redemption's ETH left with the redeemed borrower at 150% (0.5%).
 REDEMPTION_FEE = 5 * 10**15
@@ -37,5 +33,5 @@ REDEMPTION_FEE = 5 * 10**15
 REDEMPTION_FEE_SLOPE = 10**16
 MAX_REDEMPTION_FEE = 5 * 10**16
 
-# Spread kept on surplus sales and bad-debt cover (0.5%).
-SWAP_FEE = 5 * 10**15
+# Spread kept on bad-debt cover from the reserve (1%).
+SWAP_FEE = 10**16

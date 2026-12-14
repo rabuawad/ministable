@@ -177,9 +177,10 @@ def test_sequencer_grace_period(l2_cdp, sequencer, oracle, borrower):
 def test_exits_work_while_sequencer_down(l2_cdp, sequencer, borrower):
     """Repaying and withdrawing a debt-free position never read the price."""
     sequencer.set_answer(SEQUENCER_DOWN)
+    collateral = l2_cdp.collateral(borrower)
 
     l2_cdp.burn(POSITION_DEBT, sender=borrower)
-    l2_cdp.withdraw(POSITION_COLLATERAL, sender=borrower)
+    l2_cdp.withdraw(collateral, sender=borrower)
     l2_cdp.deposit(value=ETH, sender=borrower)
 
     assert l2_cdp.debt(borrower) == 0

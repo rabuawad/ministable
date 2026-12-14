@@ -10,7 +10,7 @@ contract holds the collateral, tracks positions and mints/burns mUSD.
 | --- | --- |
 | `src/mUSD.vy` | The deployed token: wires the modules below together and treats plain transfers as deposits |
 | `modules/tokens/erc20.vy` | ERC-20 + EIP-2612 permit |
-| `modules/cdp/cdp.vy` | The CDP engine, backed by the native coin: positions, debt, interest, liquidations, redemptions, bad debt, surplus and the oracle. Receives the coin via `deposit` and sends it with `raw_call` once the accounting is done |
+| `modules/cdp/cdp.vy` | The CDP engine, backed by the native coin: positions, debt, mint fee, liquidations, redemptions, bad debt, the reserve and the oracle. Receives the coin via `deposit` and sends it with `raw_call` once the accounting is done |
 
 ## Mechanism
 
@@ -29,13 +29,12 @@ contract holds the collateral, tracks positions and mints/burns mUSD.
   sequencer and deploy without the feed, which skips the check. `deposit`,
   `burn` and debt-free `withdraw` never read the price, so users can always
   repay and exit.
-- **Stability fee:** debt grows at a fixed per-second rate (`STABILITY_FEE`,
-  set at deployment, capped at 10% a year). The deploy script charges 2% a year,
-  and 3.75% on Monad, Monad testnet, Base and Base Sepolia. Interest is minted to the contract
-  as the **surplus**. Anyone can buy surplus
-  mUSD with the native coin at the oracle price, less a 0.5% fee, through
-  `buy_surplus()`, which is how the extra mUSD that borrowers owe as interest reaches the market. The
-  coin paid goes to the `reserve`.
+- **Mint fee:** debt carries 0% ongoing interest. Instead, `mint(amount)` charges
+  a one-time 0.5% fee (`MINT_FEE`), moved from the borrower's collateral into the
+  protocol's `reserve` (rounded up to the nearest wei so tiny mints cannot split
+  around the fee) before checking the 150% ratio. Matching the 0.5% base
+  redemption fee keeps redeem-and-reopen looping from being free while keeping
+  debt exact with no interest index.
 - **Liquidation:** any position below 150% can be liquidated. The liquidator
   repays mUSD and receives 110% of it in collateral (a 10% bonus). They repay
   only what brings the position back to 150%, so the borrower keeps the rest of
@@ -45,15 +44,16 @@ contract holds the collateral, tracks positions and mints/burns mUSD.
   collateral, so the bonus shrinks to zero at 100% and nothing is written off.
   Below 100%, the liquidator repays the collateral's full value at par (no bonus,
   since the borrower has no equity left to fund one) and takes all of it; the rest
-  of the debt is written off as `bad_debt`. The surplus absorbs bad
-  debt automatically. What it can't absorb, anyone can retire with
-  `cover_bad_debt(amount)`, which burns their mUSD for native coin from the
-  reserve at the oracle price, less a 0.5% fee. Both swap fees (`SWAP_FEE`)
-  stop callers from trading against the protocol at a lagging oracle price.
+  of the debt is written off as `bad_debt`. Anyone can retire bad debt with
+  `cover_bad_debt(amount, min_paid)`, which burns their mUSD for native coin from
+  the `reserve` at the oracle price, less a 1% swap fee (`SWAP_FEE`) to stay
+  safely above typical 0.5% Chainlink deviation thresholds. Because the reserve
+  is held in the native coin, it is a first-loss buffer for routine shortfalls
+  rather than a guarantee against an extreme price gap.
 - **Redemptions:** anyone can swap mUSD for $1 of collateral per mUSD from any
   healthy position with `redeem(user, amount, min_paid)`, less a fee that stays
   with the borrower. This puts a floor under the peg. The redeemer picks the
-  position, since sorting positions by risk on-chain (as Liquity does) costs too
+  position, since sorting positions by risk onchain (as Liquity does) costs too
   much for a contract this small. Instead the fee rises with the position's
   ratio: 0.5% at 150%, plus 1% per 100% above it, capped at 5% from 600%. A
   redeemer pays least for the riskiest positions, so those are redeemed first,
@@ -65,16 +65,15 @@ contract holds the collateral, tracks positions and mints/burns mUSD.
 | Function | Description |
 | --- | --- |
 | `deposit()` / plain transfer | Lock `msg.value` of the native coin as collateral |
-| `mint(amount)` | Mint mUSD against your collateral (ratio ≥ 150%) |
-| `burn(amount)` | Burn mUSD to repay your debt. A positive partial payment must retire at least one debt share at the accrued rate. Paying the exact debt clears all shares. |
+| `mint(amount)` | Mint mUSD against your collateral, moving 0.5% of the minted value in collateral to `reserve` (ratio ≥ 150%) |
+| `burn(amount)` | Burn mUSD to repay your debt |
 | `withdraw(amount)` | Withdraw collateral (ratio must stay ≥ 150%) |
 | `liquidate(user, max_repay)` | Repay up to `max_repay` of `user`'s debt for 110% of it in collateral (ratio < 150%) |
 | `redeem(user, amount, min_paid)` | Burn `amount` mUSD of `user`'s debt for $1 of their collateral each, less a 0.5–5% fee that rises with the ratio (ratio ≥ 150%) |
-| `cover_bad_debt(amount)` | Burn `amount` mUSD of bad debt for its value in reserve coin, less 0.5% |
-| `buy_surplus()` | Buy surplus mUSD with the sent native coin at the oracle price, less 0.5% |
+| `cover_bad_debt(amount, min_paid)` | Burn `amount` mUSD of bad debt for its value in reserve coin, less 1% |
 | `collat_ratio(user)` | 1e18-scaled collateral ratio (`1.5e18` = 150%) |
-| `collateral(user)` / `debt(user)` | Position state (`debt` includes interest) |
-| `balanceOf(mUSD)` / `reserve()` / `bad_debt()` | Protocol-held mUSD (unsold interest), native coin (from surplus sales) and unbacked mUSD |
+| `collateral(user)` / `debt(user)` | Position state |
+| `reserve()` / `bad_debt()` | Protocol-held native coin (from mint fees) and unbacked mUSD |
 
 ## Quickstart
 
@@ -148,10 +147,10 @@ contracts in `tests/mocks/`.
 | Directory | Contents |
 | --- | --- |
 | `tests/unitary/tokens/mUSD/` | Production contract wiring, token allowances, and smallest-unit position and reserve accounting |
-| `tests/unitary/modules/cdp/` | One file per behavior: deposit, mint, burn, withdraw, liquidate, redeem, stability fee, oracle, collateral ratio |
+| `tests/unitary/modules/cdp/` | One file per behavior: deposit, mint, burn, withdraw, liquidate, redeem, oracle, collateral ratio, reentrancy |
 | `tests/unitary/modules/erc20/` | The token on its own: transfers, allowances, mint/burn, metadata, permit |
 | `tests/integration/` | Multi-step `cdp` position lifecycles (open/close, rescue, liquidation with bought mUSD) |
-| `tests/fuzz/` | Hypothesis on `cdp`: exact mint/withdraw bounds, and a stateful model of interest, liquidations, bad debt, surplus and redemptions checking solvency invariants |
+| `tests/fuzz/` | Hypothesis on `cdp`: exact mint/withdraw bounds, and a stateful model of mint fees, liquidations, bad debt, reserve cover and redemptions checking solvency invariants |
 | `tests/mocks/` | Module harnesses (`cdp`, `erc20`), a mock Chainlink feed, and a contract position holder (rejecting the native coin, reentrancy) |
 
 ```bash
@@ -162,10 +161,9 @@ FUZZ_EXAMPLES=1000 mox test tests/fuzz   # deeper stateful run (~10 min)
 
 The stateful model checks after every step that:
 
-- every position, balance, the rate index, surplus, reserve and bad debt match
-  an independent reference model;
-- total debt plus bad debt equals mUSD supply (plus interest not yet minted),
-  with rounding only ever in the protocol's favour;
+- every position, balance, reserve and bad debt match an independent reference
+  model;
+- total debt plus bad debt equals mUSD supply exactly;
 - the native coin the contract holds equals total collateral plus the reserve,
   and none is created or destroyed;
 - a liquidation not capped by `max_repay` leaves the position at 150% or more,

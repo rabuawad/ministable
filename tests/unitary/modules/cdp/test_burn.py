@@ -49,7 +49,7 @@ def test_burn_does_not_release_collateral(cdp, borrower_position):
     cdp.burn(POSITION_DEBT, sender=borrower)
 
     assert cdp.collateral(borrower) == ETH
-    assert boa.env.get_balance(cdp.address) == ETH
+    assert boa.env.get_balance(cdp.address) == ETH + cdp.reserve()
 
 
 def test_burn_more_than_debt_reverts(cdp, borrower_position):

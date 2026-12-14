@@ -1,12 +1,12 @@
 from src import mUSD
 from tests.mocks.deployers import CDP_HARNESS, ERC20_HARNESS
 from tests.utils.constants import (
-    ETH,
     LIQUIDATION_PENALTY,
+    MAX_REDEMPTION_FEE,
     MIN_COLLAT_RATIO,
+    MINT_FEE,
     ORACLE_DECIMALS,
     ORACLE_TIMEOUT,
-    MAX_REDEMPTION_FEE,
     PRECISION,
     REDEMPTION_FEE,
     REDEMPTION_FEE_SLOPE,
@@ -14,10 +14,10 @@ from tests.utils.constants import (
 )
 
 
-def deploy_stable(oracle, timeout=ORACLE_TIMEOUT, sequencer=ZERO_ADDRESS, fee=0):
+def deploy_stable(oracle, timeout=ORACLE_TIMEOUT, sequencer=ZERO_ADDRESS):
     """The production mUSD contract. Module tests use the harnesses below."""
     return mUSD.deploy(
-        "ministable", "mUSD", 18, "ministable", "1", oracle, timeout, sequencer, fee
+        "ministable", "mUSD", 18, "ministable", "1", oracle, timeout, sequencer
     )
 
 
@@ -28,10 +28,9 @@ def deploy_erc20(
     return ERC20_HARNESS.deploy(name, symbol, decimals, name_eip712, version_eip712)
 
 
-def deploy_cdp(oracle, timeout=ORACLE_TIMEOUT, sequencer=ZERO_ADDRESS, fee=0):
-    """The `cdp` test harness. Interest-free by default, so debts stay
-    equal to the mUSD minted."""
-    return CDP_HARNESS.deploy(oracle, timeout, sequencer, fee)
+def deploy_cdp(oracle, timeout=ORACLE_TIMEOUT, sequencer=ZERO_ADDRESS):
+    """The `cdp` test harness."""
+    return CDP_HARNESS.deploy(oracle, timeout, sequencer)
 
 
 def held_collateral(cdp, accounts) -> int:
@@ -49,14 +48,49 @@ def price_scaled(feed_price: int, decimals: int = ORACLE_DECIMALS) -> int:
     return feed_price * 10 ** (18 - decimals)
 
 
-def max_mintable(
+def mint_fee(
+    amount: int,
+    feed_price: int,
+    decimals: int = ORACLE_DECIMALS,
+) -> int:
+    """Collateral wei charged as the one-time mint fee (mirrors `mint`)."""
+    p = price_scaled(feed_price, decimals)
+    return -(-amount * MINT_FEE // p)
+
+
+def max_debt_for_collateral(
     collateral: int,
     feed_price: int,
     decimals: int = ORACLE_DECIMALS,
 ) -> int:
-    """Largest debt `collateral` wei can back at `feed_price` (mirrors `_collat_ratio`)."""
+    """Largest debt `collateral` wei can back without paying a mint fee (mirrors `_collat_ratio`)."""
     value = collateral * price_scaled(feed_price, decimals) // PRECISION
     return value * PRECISION // MIN_COLLAT_RATIO
+
+
+def max_mintable(
+    collateral: int,
+    feed_price: int,
+    decimals: int = ORACLE_DECIMALS,
+    existing_debt: int = 0,
+) -> int:
+    """Largest new `amount` that can be minted from `collateral` wei at `feed_price` (mirrors `mint`)."""
+    p = price_scaled(feed_price, decimals)
+    max_total = collateral * p // MIN_COLLAT_RATIO
+    if max_total <= existing_debt:
+        return 0
+    lo, hi = 0, max_total - existing_debt
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        fee = -(-mid * MINT_FEE // p)
+        if fee <= collateral and (
+            ((collateral - fee) * p // PRECISION) * PRECISION // (existing_debt + mid)
+            >= MIN_COLLAT_RATIO
+        ):
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
 
 
 def redemption_fee(ratio: int) -> int:
@@ -83,16 +117,13 @@ def liquidation(
     feed_price: int,
     max_repay: int,
     decimals: int = ORACLE_DECIMALS,
-    rate_index: int = PRECISION,
 ) -> tuple[int, int, int]:
-    """(repaid, seized, written_off) for a liquidation (mirrors `liquidate`).
-    `rate_index` is the contract's index once the call has accrued."""
+    """(repaid, seized, written_off) for a liquidation (mirrors `liquidate`)."""
     price = price_scaled(feed_price, decimals)
     value = collateral * price // PRECISION * PRECISION
     if value >= LIQUIDATION_PENALTY * debt:
         step = MIN_COLLAT_RATIO - LIQUIDATION_PENALTY
-        debt_margin = rate_index // PRECISION + 1
-        needed = MIN_COLLAT_RATIO * (debt + debt_margin) - value + PRECISION
+        needed = MIN_COLLAT_RATIO * debt - value + PRECISION
         repay = min(-(-needed // step), debt, max_repay)
         return repay, min(repay * LIQUIDATION_PENALTY // price, collateral), 0
     if value >= debt * PRECISION:

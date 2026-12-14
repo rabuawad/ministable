@@ -63,7 +63,7 @@ def test_redeem_fee_at_min_ratio(cdp, oracle, borrower_position, funded_liquidat
 
 def test_redeem_fee_rises_with_ratio(cdp, borrower_position, funded_liquidator, recipient):
     """A 400% position pays the redeemer less per mUSD than a 200% one."""
-    cdp.deposit(value=2 * ETH, sender=recipient)
+    cdp.deposit(value=2 * ETH + 25 * 10**14, sender=recipient)
     cdp.mint(POSITION_DEBT, sender=recipient)
     assert cdp.collat_ratio(recipient) == 4 * PRECISION
 
@@ -106,7 +106,6 @@ def test_redeem_whole_debt(cdp, borrower_position, funded_liquidator):
     eth = cdp.redeem(borrower_position, POSITION_DEBT, 1, sender=funded_liquidator)
 
     assert cdp.debt(borrower_position) == 0
-    assert cdp.debt_shares(borrower_position) == 0
     assert cdp.collateral(borrower_position) == POSITION_COLLATERAL - eth
 
 

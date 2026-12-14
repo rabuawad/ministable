@@ -9,7 +9,7 @@ from tests.utils.constants import (
     POSITION_COLLATERAL,
     POSITION_DEBT,
 )
-from tests.utils.helpers import deploy_cdp
+from tests.utils.helpers import deploy_cdp, mint_fee
 
 boa.env.enable_fast_mode()
 
@@ -75,7 +75,8 @@ def receiver(cdp):
 @pytest.fixture
 def borrower_position(cdp, borrower):
     """1 ETH collateral, 1000 mUSD debt -> 200% at $2000."""
-    cdp.deposit(value=POSITION_COLLATERAL, sender=borrower)
+    fee = mint_fee(POSITION_DEBT, ETH_USD_PRICE)
+    cdp.deposit(value=POSITION_COLLATERAL + fee, sender=borrower)
     cdp.mint(POSITION_DEBT, sender=borrower)
     return borrower
 
@@ -83,6 +84,7 @@ def borrower_position(cdp, borrower):
 @pytest.fixture
 def funded_liquidator(cdp, liquidator):
     """Liquidator holding enough mUSD to repay the borrower's debt."""
-    cdp.deposit(value=10 * ETH, sender=liquidator)
+    fee = mint_fee(POSITION_DEBT, ETH_USD_PRICE)
+    cdp.deposit(value=10 * ETH + fee, sender=liquidator)
     cdp.mint(POSITION_DEBT, sender=liquidator)
     return liquidator

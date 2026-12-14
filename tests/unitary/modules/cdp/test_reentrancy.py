@@ -2,7 +2,7 @@
 after its accounting. A caller contract that re-enters from its `__default__`
 must hit the reentrancy lock.
 
-The re-entered call is `mint(0)`: for a debt-free caller it succeeds on its
+The re-entered call is `burn(0)`: for a debt-free caller it succeeds on its
 own (checked below), so the only thing that can make it revert mid-payout is
 the lock, not some unrelated check."""
 
@@ -12,14 +12,11 @@ from tests.mocks.deployers import MOCK_REENTRANT_CALLER
 from tests.utils.constants import (
     ETH,
     ETH_USD_PRICE,
-    MAX_STABILITY_FEE,
     MAX_UINT256,
     POSITION_COLLATERAL,
     POSITION_DEBT,
-    PRECISION,
-    YEAR,
 )
-from tests.utils.helpers import deploy_cdp, to_feed_price
+from tests.utils.helpers import deploy_cdp, mint_fee, to_feed_price
 
 # The default position is at 140% here: partially liquidatable.
 PARTIAL_PRICE = to_feed_price(1400)
@@ -37,7 +34,7 @@ def _assert_reentry_blocked(cdp, attacker, calldata):
     with boa.env.anchor():
         attacker.forward(calldata)
 
-    attacker.set_reenter_data(cdp.mint.prepare_calldata(0))
+    attacker.set_reenter_data(cdp.burn.prepare_calldata(0))
     with boa.reverts():
         attacker.forward(calldata)
     attacker.set_reenter_data(b"")
@@ -46,7 +43,7 @@ def _assert_reentry_blocked(cdp, attacker, calldata):
 def test_reentry_payload_succeeds_on_its_own(cdp):
     attacker = _attacker(cdp)
 
-    attacker.forward(cdp.mint.prepare_calldata(0))
+    attacker.forward(cdp.burn.prepare_calldata(0))
 
     assert cdp.debt(attacker.address) == 0
 
@@ -104,23 +101,17 @@ def test_redeem_reentry_reverts(cdp, borrower_position, funded_liquidator):
 
 
 def test_cover_bad_debt_reentry_reverts(oracle, borrower, liquidator, recipient):
-    # A year of interest, sold for ETH, fills the reserve; then a position
-    # goes insolvent with no surplus left to absorb it.
+    # Mint fees from a large position stock the reserve; then a position goes
+    # insolvent and writes off bad debt.
     oracle.set_answer(ETH_USD_PRICE)
-    cdp = deploy_cdp(oracle.address, fee=MAX_STABILITY_FEE)
-    cdp.deposit(value=20 * ETH, sender=recipient)
-    cdp.mint(10_000 * ETH, sender=recipient)
+    cdp = deploy_cdp(oracle.address)
+    cdp.deposit(value=80 * ETH, sender=recipient)
+    cdp.mint(80_000 * ETH, sender=recipient)
     cdp.transfer(liquidator, 2_000 * ETH, sender=recipient)
-    cdp.deposit(value=POSITION_COLLATERAL, sender=borrower)
+    fee = mint_fee(POSITION_DEBT, ETH_USD_PRICE)
+    cdp.deposit(value=POSITION_COLLATERAL + fee, sender=borrower)
     cdp.mint(POSITION_DEBT, sender=borrower)
 
-    boa.env.time_travel(seconds=YEAR)
-    oracle.set_answer(ETH_USD_PRICE)
-    cdp.mint(0, sender=recipient)
-    cdp.buy_surplus(
-        value=cdp.balanceOf(cdp.address) * PRECISION // (ETH_USD_PRICE * 10**10),
-        sender=recipient,
-    )
     oracle.set_answer(INSOLVENT_PRICE)
     cdp.liquidate(borrower, MAX_UINT256, sender=liquidator)
     bad_debt = cdp.bad_debt()
@@ -130,8 +121,9 @@ def test_cover_bad_debt_reentry_reverts(oracle, borrower, liquidator, recipient)
     attacker = _attacker(cdp)
     cdp.transfer(attacker.address, bad_debt, sender=liquidator)
 
-    _assert_reentry_blocked(cdp, attacker, cdp.cover_bad_debt.prepare_calldata(bad_debt))
+    _assert_reentry_blocked(
+        cdp, attacker, cdp.cover_bad_debt.prepare_calldata(bad_debt, 1)
+    )
 
     assert cdp.bad_debt() == bad_debt
     assert cdp.reserve() == reserve
-

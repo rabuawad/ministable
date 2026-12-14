@@ -10,7 +10,6 @@ from src import mUSD
 from tests.mocks.deployers import MOCK_AGGREGATOR, MOCK_REENTRANT_CALLER
 from tests.utils.constants import (
     ETH,
-    MAX_STABILITY_FEE,
     MAX_UINT256,
     MIN_COLLAT_RATIO,
     ORACLE_TIMEOUT,
@@ -28,13 +27,12 @@ EXPECTED_FUNCTIONS = {
     "eip712Domain", "name", "nonces", "permit", "symbol",
     "totalSupply", "transfer", "transferFrom",
     # CDP actions
-    "burn", "buy_surplus", "cover_bad_debt", "deposit", "liquidate", "mint",
+    "burn", "cover_bad_debt", "deposit", "liquidate", "mint",
     "redeem", "withdraw",
     # CDP views
-    "bad_debt", "collat_ratio", "collateral", "debt", "debt_shares",
-    "last_accrual", "rate_index", "reserve", "total_debt_shares",
+    "bad_debt", "collat_ratio", "collateral", "debt", "reserve",
     # Deployment parameters
-    "ORACLE", "ORACLE_TIMEOUT", "SEQUENCER_UPTIME_FEED", "STABILITY_FEE",
+    "ORACLE", "ORACLE_TIMEOUT", "SEQUENCER_UPTIME_FEED",
 }
 
 
@@ -150,7 +148,9 @@ def test_full_lifecycle(stable, oracle, borrower, liquidator, recipient):
 
     assert stable.debt(borrower) == 0
     assert stable.collateral(borrower) == 0
-    assert boa.env.get_balance(stable.address) == stable.collateral(liquidator)
+    assert boa.env.get_balance(stable.address) == (
+        stable.collateral(liquidator) + stable.reserve()
+    )
 
 
 # ================= Deployment =================
@@ -169,7 +169,7 @@ def test_has_no_admin_functions(stable):
 
     assert not functions & {
         "owner", "transfer_ownership", "renounce_ownership", "set_oracle",
-        "pause", "set_stability_fee", "sweep", "upgrade",
+        "pause", "set_mint_fee", "set_stability_fee", "sweep", "upgrade",
     }
 
 
@@ -180,7 +180,7 @@ def test_constructor_parameters(admin, value):
     with boa.env.prank(admin):
         stable = mUSD.deploy(
             "Moon USD", "MOON", 18, "Moon USD", "2",
-            oracle.address, 2400, sequencer.address, MAX_STABILITY_FEE, value=value,
+            oracle.address, 2400, sequencer.address, value=value,
         )
 
     assert (stable.name(), stable.symbol(), stable.decimals()) == ("Moon USD", "MOON", 18)
@@ -188,15 +188,9 @@ def test_constructor_parameters(admin, value):
     assert stable.ORACLE() == oracle.address
     assert stable.ORACLE_TIMEOUT() == 2400
     assert stable.SEQUENCER_UPTIME_FEED() == sequencer.address
-    assert stable.STABILITY_FEE() == MAX_STABILITY_FEE
     assert stable.totalSupply() == 0
     assert boa.env.get_balance(stable.address) == value
     assert stable.collateral(admin) == stable.reserve() == 0
-
-
-def test_stability_fee_above_cap_reverts(oracle):
-    with boa.reverts(dev="[cdp] stability fee too high"):
-        deploy_stable(oracle.address, fee=MAX_STABILITY_FEE + 1)
 
 
 def test_zero_oracle_timeout_reverts(oracle):

@@ -1,17 +1,19 @@
 import boa
 
-from tests.utils.constants import ETH, MAX_UINT256, MIN_COLLAT_RATIO
-from tests.utils.helpers import liquidation, max_mintable, to_feed_price
+from tests.utils.constants import ETH, ETH_USD_PRICE, MAX_UINT256, MIN_COLLAT_RATIO
+from tests.utils.helpers import liquidation, max_mintable, mint_fee, to_feed_price
 
 
 def test_open_and_close_position(cdp, borrower):
-    """Money Flow: ETH in → mUSD out → mUSD burned → ETH back. Borrower ends whole."""
+    """Money Flow: ETH in → mint fee to reserve, mUSD out → mUSD burned → ETH back."""
     borrower_eth = boa.env.get_balance(borrower)
+    fee = mint_fee(2000 * ETH, ETH_USD_PRICE)
 
     # ================= Open =================
-    cdp.deposit(value=2 * ETH, sender=borrower)
+    cdp.deposit(value=2 * ETH + fee, sender=borrower)
     cdp.mint(2000 * ETH, sender=borrower)
     assert cdp.collat_ratio(borrower) == 2 * 10**18
+    assert cdp.reserve() == fee
 
     # ================= Close =================
     cdp.burn(2000 * ETH, sender=borrower)
@@ -21,8 +23,8 @@ def test_open_and_close_position(cdp, borrower):
     assert cdp.collateral(borrower) == 0
     assert cdp.debt(borrower) == 0
     assert cdp.totalSupply() == 0
-    assert boa.env.get_balance(cdp.address) == 0
-    assert boa.env.get_balance(borrower) == borrower_eth
+    assert boa.env.get_balance(cdp.address) == fee
+    assert boa.env.get_balance(borrower) == borrower_eth - fee
 
 
 def test_rising_price_frees_collateral(cdp, oracle, borrower):
@@ -33,11 +35,13 @@ def test_rising_price_frees_collateral(cdp, oracle, borrower):
     with boa.reverts(dev="[cdp] undercollateralized"):
         cdp.withdraw(1, sender=borrower)
 
-    # At $4000 half the collateral covers the same debt.
+    # At $4000 half the remaining collateral covers the same debt.
     oracle.set_answer(to_feed_price(4000))
-    cdp.withdraw(ETH, sender=borrower)
+    remaining = cdp.collateral(borrower)
+    withdrawn = remaining // 2
+    cdp.withdraw(withdrawn, sender=borrower)
 
-    assert cdp.collateral(borrower) == ETH
+    assert cdp.collateral(borrower) == remaining - withdrawn
     assert cdp.collat_ratio(borrower) >= MIN_COLLAT_RATIO
 
 
@@ -47,10 +51,11 @@ def test_liquidation_with_purchased_musd(
     """Liquidator buys mUSD from a third party, then liquidates the borrower
     back to 150%. The borrower keeps the rest of their ETH."""
     # ================= Setup =================
-    cdp.deposit(value=ETH, sender=borrower)
+    fee = mint_fee(1000 * ETH, ETH_USD_PRICE)
+    cdp.deposit(value=ETH + fee, sender=borrower)
     cdp.mint(1000 * ETH, sender=borrower)
 
-    cdp.deposit(value=5 * ETH, sender=recipient)
+    cdp.deposit(value=5 * ETH + fee, sender=recipient)
     cdp.mint(1000 * ETH, sender=recipient)
     cdp.transfer(liquidator, 1000 * ETH, sender=recipient)  # off-chain purchase
 
@@ -63,9 +68,9 @@ def test_liquidation_with_purchased_musd(
     # ================= Verify =================
     # At $1200 (120%) the liquidator repays 750 mUSD for $825 of ETH,
     # leaving the borrower with 250 mUSD of debt against $375 of ETH.
-    # The 10 wei on top is `liquidate`'s rounding margin.
+    # The 3 wei on top is `liquidate`'s collateral-value flooring margin.
     repaid, seized, _ = liquidation(ETH, 1000 * ETH, to_feed_price(1200), MAX_UINT256)
-    assert repaid == 750 * ETH + 10
+    assert repaid == 750 * ETH + 3
     assert boa.env.get_balance(liquidator) == liquidator_eth + seized
     assert cdp.balanceOf(liquidator) == 1000 * ETH - repaid
     assert cdp.debt(borrower) == 1000 * ETH - repaid
@@ -76,16 +81,17 @@ def test_liquidation_with_purchased_musd(
     assert cdp.debt(recipient) == 1000 * ETH
     assert cdp.collat_ratio(recipient) >= MIN_COLLAT_RATIO
 
-    # Outstanding supply equals outstanding debt; ETH held equals collateral.
+    # Outstanding supply equals outstanding debt; ETH held equals collateral + reserve.
     assert cdp.totalSupply() == cdp.debt(borrower) + cdp.debt(recipient)
     assert boa.env.get_balance(cdp.address) == (
-        cdp.collateral(recipient) + cdp.collateral(borrower)
+        cdp.collateral(recipient) + cdp.collateral(borrower) + cdp.reserve()
     )
 
 
 def test_partial_repay_rescues_position(cdp, oracle, borrower, liquidator):
     """Burning debt after a price drop lifts the position back above 150%."""
-    cdp.deposit(value=ETH, sender=borrower)
+    fee = mint_fee(1000 * ETH, ETH_USD_PRICE)
+    cdp.deposit(value=ETH + fee, sender=borrower)
     cdp.mint(1000 * ETH, sender=borrower)
     oracle.set_answer(to_feed_price(1400))
     assert cdp.collat_ratio(borrower) < MIN_COLLAT_RATIO
@@ -98,7 +104,8 @@ def test_partial_repay_rescues_position(cdp, oracle, borrower, liquidator):
 
 
 def test_topping_up_collateral_rescues_position(cdp, oracle, borrower, liquidator):
-    cdp.deposit(value=ETH, sender=borrower)
+    fee = mint_fee(1000 * ETH, ETH_USD_PRICE)
+    cdp.deposit(value=ETH + fee, sender=borrower)
     cdp.mint(1000 * ETH, sender=borrower)
     oracle.set_answer(to_feed_price(1400))
 

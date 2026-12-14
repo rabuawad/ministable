@@ -63,18 +63,12 @@ exports: (
     cdp.liquidate,
     cdp.redeem,
     cdp.cover_bad_debt,
-    cdp.buy_surplus,
-    cdp.debt,
     cdp.collat_ratio,
     cdp.ORACLE,
     cdp.ORACLE_TIMEOUT,
     cdp.SEQUENCER_UPTIME_FEED,
-    cdp.STABILITY_FEE,
     cdp.collateral,
-    cdp.debt_shares,
-    cdp.total_debt_shares,
-    cdp.rate_index,
-    cdp.last_accrual,
+    cdp.debt,
     cdp.reserve,
     cdp.bad_debt,
 )
@@ -91,10 +85,9 @@ def __init__(
     oracle: IAggregatorV3,
     oracle_timeout_: uint256,
     sequencer_uptime_feed_: IAggregatorV3,
-    stability_fee_: uint256,
 ):
     erc20.__init__(name_, symbol_, decimals_, name_eip712_, version_eip712_)
-    cdp.__init__(oracle, oracle_timeout_, sequencer_uptime_feed_, stability_fee_)
+    cdp.__init__(oracle, oracle_timeout_, sequencer_uptime_feed_)
 
 
 # @dev Plain native coin transfers are treated as deposits.

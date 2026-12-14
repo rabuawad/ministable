@@ -2,8 +2,8 @@ import boa
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
-from tests.utils.constants import ETH, MIN_COLLAT_RATIO
-from tests.utils.helpers import max_mintable
+from tests.utils.constants import ETH, LIQUIDATION_PENALTY, MAX_UINT256, MIN_COLLAT_RATIO, PRECISION
+from tests.utils.helpers import max_debt_for_collateral, max_mintable, mint_fee, price_scaled
 
 collateral_st = st.integers(min_value=1, max_value=10_000 * ETH)
 # $1 to $1M with 8-decimal precision.
@@ -48,13 +48,14 @@ def test_max_withdraw_is_exact_bound(
         cdp.deposit(value=collateral, sender=borrower)
         cdp.mint(debt, sender=borrower)
 
-        # Smallest collateral that still backs `debt`.
+        remaining = collateral - mint_fee(debt, feed_price)
+        # Smallest collateral that still backs `debt` (no mint fee on withdraw).
         required = next(
             c
             for c in _candidates(debt, feed_price)
-            if max_mintable(c, feed_price) >= debt
+            if max_debt_for_collateral(c, feed_price) >= debt
         )
-        free = collateral - required
+        free = remaining - required
 
         with boa.reverts(dev="[cdp] undercollateralized"):
             cdp.withdraw(free + 1, sender=borrower)
@@ -70,3 +71,41 @@ def _candidates(debt: int, feed_price: int):
     while True:
         yield c
         c += 1
+
+
+@settings(max_examples=250, deadline=None)
+@given(
+    collateral=st.one_of(
+        st.integers(min_value=2, max_value=10_000),
+        st.integers(min_value=1, max_value=10_000 * ETH),
+    ),
+    open_price=feed_price_st,
+    drop_bps=st.integers(min_value=1, max_value=3_000),
+)
+def test_partial_liquidation_always_restores_min_ratio(
+    cdp, oracle, borrower, liquidator, collateral, open_price, drop_bps
+):
+    """Across dust and whale ranges, an uncapped partial liquidation above 110%
+    always leaves the position at or above 150% and never seizes more than `collateral`."""
+    debt = max_mintable(collateral, open_price)
+    assume(debt > 0)
+    rem_collateral = collateral - mint_fee(debt, open_price)
+    crash_price = max(open_price * (10_000 - drop_bps) // 10_000, 1)
+    p = price_scaled(crash_price)
+    value = (rem_collateral * p // PRECISION) * PRECISION
+    assume(LIQUIDATION_PENALTY * debt <= value < MIN_COLLAT_RATIO * debt)
+
+    with boa.env.anchor():
+        boa.env.set_balance(borrower, collateral)
+        oracle.set_answer(open_price)
+        cdp.deposit(value=collateral, sender=borrower)
+        cdp.mint(debt, sender=borrower)
+        cdp.transfer(liquidator, debt, sender=borrower)
+
+        oracle.set_answer(crash_price)
+        repaid = cdp.liquidate(borrower, MAX_UINT256, sender=liquidator)
+
+        assert 0 < repaid <= debt
+        assert cdp.collateral(borrower) <= rem_collateral
+        assert cdp.collat_ratio(borrower) >= MIN_COLLAT_RATIO
+        assert cdp.totalSupply() == cdp.debt(borrower) + cdp.bad_debt()

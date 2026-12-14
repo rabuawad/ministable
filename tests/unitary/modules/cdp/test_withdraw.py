@@ -28,7 +28,7 @@ def test_withdraw_emits_event(cdp, borrower):
 
 
 def test_withdraw_keeping_ratio(cdp, borrower):
-    cdp.deposit(value=2 * ETH, sender=borrower)
+    cdp.deposit(value=2 * ETH + 25 * 10**14, sender=borrower)
     cdp.mint(POSITION_DEBT, sender=borrower)
 
     cdp.withdraw(ETH, sender=borrower)
