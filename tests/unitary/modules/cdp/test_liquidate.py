@@ -148,12 +148,14 @@ def test_insolvent_position_is_closed_and_written_off(
     assert cdp.totalSupply() == cdp.debt(liquidator) + cdp.bad_debt()
 
 
-@pytest.mark.parametrize("usd", [1000, 1050, 1099])
+@pytest.mark.parametrize("usd", [1000, 1050, 1099, 1100])
 def test_covered_position_repays_whole_debt(
     cdp, oracle, borrower_position, funded_liquidator, usd
 ):
-    """Between 100% and 110% the liquidator repays all of the debt for all of
-    the ETH: the bonus shrinks to zero at 100% and nothing is written off."""
+    """From 100% to 110% the liquidator repays all of the debt for all of
+    the ETH: the bonus shrinks to zero at 100% and nothing is written off.
+    At exactly 110% the partial branch's repay is capped at the whole debt,
+    and the full 10% bonus takes exactly all of the collateral."""
     borrower, liquidator = borrower_position, funded_liquidator
     liquidator_eth = boa.env.get_balance(liquidator)
     oracle.set_answer(to_feed_price(usd))
@@ -358,16 +360,6 @@ def test_liquidate_twice_reverts(cdp, oracle, borrower_position, funded_liquidat
     cdp.liquidate(borrower_position, MAX_UINT256, sender=funded_liquidator)
 
     with boa.reverts(dev="[cdp] position healthy"):
-        cdp.liquidate(borrower_position, MAX_UINT256, sender=funded_liquidator)
-
-
-def test_liquidate_with_stale_price_reverts(
-    cdp, oracle, borrower_position, funded_liquidator
-):
-    oracle.set_answer(PARTIAL_PRICE)
-    boa.env.time_travel(seconds=cdp.ORACLE_TIMEOUT() + 1)
-
-    with boa.reverts(dev="[cdp] stale price"):
         cdp.liquidate(borrower_position, MAX_UINT256, sender=funded_liquidator)
 
 

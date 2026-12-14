@@ -149,7 +149,7 @@ contracts in `tests/mocks/`.
 | `tests/unitary/tokens/mUSD/` | Production contract wiring, token allowances, and smallest-unit position and reserve accounting |
 | `tests/unitary/modules/cdp/` | One file per behavior: deposit, mint, burn, withdraw, liquidate, redeem, oracle, collateral ratio, reentrancy |
 | `tests/unitary/modules/erc20/` | The token on its own: transfers, allowances, mint/burn, metadata, permit |
-| `tests/integration/` | Multi-step `cdp` position lifecycles (open/close, rescue, liquidation with bought mUSD) |
+| `tests/integration/` | Multi-step `cdp` position lifecycles (open/close, rescue, liquidation with bought mUSD, the mint fee offsetting the redemption fee at 150%) |
 | `tests/fuzz/` | Hypothesis on `cdp`: exact mint/withdraw bounds, and a stateful model of mint fees, liquidations, bad debt, reserve cover and redemptions checking solvency invariants |
 | `tests/mocks/` | Module harnesses (`cdp`, `erc20`), a mock Chainlink feed, and a contract position holder (rejecting the native coin, reentrancy) |
 
@@ -167,7 +167,19 @@ The stateful model checks after every step that:
 - the native coin the contract holds equals total collateral plus the reserve,
   and none is created or destroyed;
 - a liquidation not capped by `max_repay` leaves the position at 150% or more,
-  and a redemption never lowers the redeemed position's ratio.
+  and a redemption never lowers the redeemed position's ratio;
+- a position that owes mUSD always has collateral, so unbacked mUSD only ever
+  shows up as bad debt;
+- replaying the contract's events alone rebuilds every position, the reserve
+  and the bad debt.
+
+The model mirrors the contract's formulas, so each payout is also checked
+against bounds stated independently of them: the mint fee is at least 0.5%,
+a redeemer gets between $0.95 and $0.995 per mUSD, a liquidator between par and
+110%, debt is written off only when the collateral is worth less than it, and
+bad-debt cover always leaves the 1% swap fee in the reserve. Targeted rules
+send positions into each liquidation branch (partial, close-out, write-off) and
+let a keeper redeem and cover bad debt, so every run exercises those paths.
 
 ## Status
 

@@ -2,7 +2,14 @@ import boa
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
-from tests.utils.constants import ETH, LIQUIDATION_PENALTY, MAX_UINT256, MIN_COLLAT_RATIO, PRECISION
+from tests.utils.constants import (
+    ETH,
+    LIQUIDATION_PENALTY,
+    MAX_UINT256,
+    MIN_COLLAT_RATIO,
+    MINT_FEE,
+    PRECISION,
+)
 from tests.utils.helpers import max_debt_for_collateral, max_mintable, mint_fee, price_scaled
 
 collateral_st = st.integers(min_value=1, max_value=10_000 * ETH)
@@ -27,6 +34,10 @@ def test_max_mint_is_exact_bound(cdp, oracle, borrower, collateral, feed_price):
 
         cdp.mint(limit, sender=borrower)
         assert cdp.collat_ratio(borrower) >= MIN_COLLAT_RATIO
+        # The fee is at least 0.5% of the minted value, and at most 1 wei over.
+        fee = cdp.reserve()
+        assert fee * price_scaled(feed_price) >= limit * MINT_FEE
+        assert (fee - 1) * price_scaled(feed_price) < limit * MINT_FEE
 
 
 @settings(max_examples=200, deadline=None)

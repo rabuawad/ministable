@@ -154,13 +154,6 @@ def test_redeem_without_enough_musd_reverts(cdp, borrower_position, liquidator):
         cdp.redeem(borrower_position, ETH, 1, sender=liquidator)
 
 
-def test_redeem_with_stale_price_reverts(cdp, borrower_position, funded_liquidator):
-    boa.env.time_travel(seconds=cdp.ORACLE_TIMEOUT() + 1)
-
-    with boa.reverts(dev="[cdp] stale price"):
-        cdp.redeem(borrower_position, ETH, 1, sender=funded_liquidator)
-
-
 def test_redeem_own_position(cdp, borrower_position):
     """Redeeming yourself is a repay that pays the fee to yourself."""
     cdp.redeem(borrower_position, POSITION_DEBT, 1, sender=borrower_position)

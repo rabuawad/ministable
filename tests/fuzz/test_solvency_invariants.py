@@ -1,12 +1,19 @@
 """Stateful fuzzing: a reference model shadows the `cdp` module through random
 deposits, mints (with upfront native-coin mint fees into the reserve), burns,
 withdrawals, transfers, price moves, redemptions, partial and insolvent
-liquidations and bad-debt cover."""
+liquidations and bad-debt cover.
+
+The model mirrors the contract's formulas, so on its own it would agree with a
+bug the two share. Each payout is therefore also checked against economic
+bounds stated independently of those formulas (mint fee >= 0.5%, redeemers get
+$0.95-$0.995 per mUSD, liquidators par to 110%, write-offs only when
+insolvent), and an indexer that sees nothing but the events must rebuild every
+balance."""
 
 import os
 
 import boa
-from hypothesis import settings
+from hypothesis import event, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -21,10 +28,13 @@ from tests.utils.constants import (
     ETH,
     ETH_USD_PRICE,
     LIQUIDATION_PENALTY,
+    MAX_REDEMPTION_FEE,
     MAX_UINT256,
     MIN_COLLAT_RATIO,
+    MINT_FEE,
     ORACLE_DECIMALS,
     PRECISION,
+    REDEMPTION_FEE,
     SWAP_FEE,
 )
 from tests.utils.helpers import (
@@ -47,6 +57,8 @@ actor_st = st.integers(min_value=0, max_value=N_ACTORS - 1)
 eth_amount_st = st.integers(min_value=1, max_value=50 * ETH)
 musd_amount_st = st.integers(min_value=1, max_value=200_000 * ETH)
 feed_price_st = st.integers(min_value=100 * 10**8, max_value=10_000 * 10**8)
+# A share of some balance, in basis points.
+bps_st = st.integers(min_value=1, max_value=10_000)
 max_repay_st = st.one_of(st.just(MAX_UINT256), st.integers(min_value=0, max_value=50_000 * ETH))
 
 
@@ -64,11 +76,15 @@ class SolvencyMachine(RuleBasedStateMachine):
         self.balance = {a: 0 for a in self.actors}
         self.reserve = 0
         self.bad_debt = 0
+        # State rebuilt from the cdp's events alone, as an off-chain indexer would.
+        self.indexed = {"collateral": {}, "debt": {}, "reserve": 0, "bad_debt": 0}
 
         self.keeper = boa.env.generate_address("keeper")
         boa.env.set_balance(self.keeper, KEEPER_ETH)
         self.cdp.deposit(value=KEEPER_ETH, sender=self.keeper)
+        self._index()
         self.cdp.mint(KEEPER_DEBT, sender=self.keeper)
+        self._index()
         fee = mint_fee(KEEPER_DEBT, ETH_USD_PRICE)
         self.collateral[self.keeper] = KEEPER_ETH - fee
         self.debt[self.keeper] = KEEPER_DEBT
@@ -77,6 +93,44 @@ class SolvencyMachine(RuleBasedStateMachine):
         self.liquidations = 0
 
     # ================= Model helpers =================
+
+    @property
+    def _p(self) -> int:
+        """1e18-scaled price, as `_price` returns it."""
+        return self.feed_price * 10**10
+
+    def _index(self):
+        """Apply the last call's cdp events to the indexer's view."""
+        idx = self.indexed
+        collateral, debt = idx["collateral"], idx["debt"]
+
+        def add(book, user, delta):
+            book[str(user)] = book.get(str(user), 0) + delta
+
+        for log in self.cdp.get_logs():
+            name = type(log).__name__
+            if name == "Deposit":
+                add(collateral, log.user, log.amount)
+            elif name == "Withdraw":
+                add(collateral, log.user, -log.amount)
+            elif name == "Mint":
+                add(debt, log.user, log.amount)
+                add(collateral, log.user, -log.fee)
+                idx["reserve"] += log.fee
+            elif name == "Burn":
+                add(debt, log.user, -log.amount)
+            elif name == "Liquidate":
+                # Partial or closed out, the debt drops by what was repaid
+                # plus what was written off.
+                add(debt, log.user, -log.repaid - log.written_off)
+                add(collateral, log.user, -log.seized)
+                idx["bad_debt"] += log.written_off
+            elif name == "Redeem":
+                add(debt, log.user, -log.amount)
+                add(collateral, log.user, -log.paid)
+            elif name == "CoverBadDebt":
+                idx["bad_debt"] -= log.amount
+                idx["reserve"] -= log.paid
 
     def _ratio(self, collateral: int, debt: int) -> int:
         if debt == 0:
@@ -103,7 +157,13 @@ class SolvencyMachine(RuleBasedStateMachine):
             >= MIN_COLLAT_RATIO
         )
         if healthy:
+            reserve = self.cdp.reserve()
             self.cdp.mint(amount, sender=actor)
+            self._index()
+            # The fee is at least 0.5% of the minted value, and at most 1 wei over.
+            charged = self.cdp.reserve() - reserve
+            assert charged * self._p >= amount * MINT_FEE
+            assert (charged - 1) * self._p < amount * MINT_FEE
             self.collateral[actor] -= fee
             self.reserve += fee
             self.debt[actor] += amount
@@ -122,6 +182,7 @@ class SolvencyMachine(RuleBasedStateMachine):
         if amount == 0:
             return
         self.cdp.deposit(value=amount, sender=actor)
+        self._index()
         self.collateral[actor] += amount
 
     @rule(i=actor_st, amount=musd_amount_st)
@@ -154,6 +215,7 @@ class SolvencyMachine(RuleBasedStateMachine):
                 self.cdp.burn(amount, sender=actor)
         else:
             self.cdp.burn(amount, sender=actor)
+            self._index()
             self.debt[actor] -= amount
             self.balance[actor] -= amount
 
@@ -164,6 +226,7 @@ class SolvencyMachine(RuleBasedStateMachine):
         debt = self.debt[actor]
         if 0 < debt <= self.balance[actor]:
             self.cdp.burn(debt, sender=actor)
+            self._index()
             self.debt[actor] = 0
             self.balance[actor] -= debt
 
@@ -181,13 +244,24 @@ class SolvencyMachine(RuleBasedStateMachine):
                 self.cdp.withdraw(amount, sender=actor)
         else:
             self.cdp.withdraw(amount, sender=actor)
+            self._index()
             self.collateral[actor] -= amount
 
     @rule(i=actor_st, j=actor_st, amount=musd_amount_st)
     def redeem(self, i, j, amount):
-        redeemer, user = self.actors[i], self.actors[j]
+        redeemer = self.actors[i]
+        self._try_redeem(redeemer, self.actors[j], min(amount, self.balance[redeemer]))
+
+    @precondition(lambda self: any(self.debt[a] for a in self.actors))
+    @rule(data=st.data(), bps=bps_st)
+    def keeper_redeem(self, data, bps):
+        """The keeper's large balance makes redemptions land: actors rarely
+        hold enough mUSD to redeem each other."""
+        user = data.draw(st.sampled_from([a for a in self.actors if self.debt[a]]))
+        self._try_redeem(self.keeper, user, max(self.debt[user] * bps // 10_000, 1))
+
+    def _try_redeem(self, redeemer, user, amount):
         debt, collateral = self.debt[user], self.collateral[user]
-        amount = min(amount, self.balance[redeemer])
         if amount == 0:
             with boa.reverts(dev="[cdp] amount must be greater than zero (0)."):
                 self.cdp.redeem(user, amount, 1, sender=redeemer)
@@ -206,7 +280,14 @@ class SolvencyMachine(RuleBasedStateMachine):
                 return
             redeemer_eth = boa.env.get_balance(redeemer)
             assert self.cdp.redeem(user, amount, 1, sender=redeemer) == eth
+            self._index()
             assert boa.env.get_balance(redeemer) == redeemer_eth + eth
+            # The redeemer gets at most $0.995 per mUSD, so the borrower's
+            # equity never falls, and at least $0.95 (the peg floor), less
+            # 1 wei of rounding.
+            assert eth * self._p <= amount * (PRECISION - REDEMPTION_FEE)
+            assert (eth + 1) * self._p > amount * (PRECISION - MAX_REDEMPTION_FEE)
+            event("redeem: paid")
             self.debt[user] -= amount
             self.collateral[user] -= eth
             self.balance[redeemer] -= amount
@@ -229,6 +310,28 @@ class SolvencyMachine(RuleBasedStateMachine):
     def crash_price(self, drop_bps):
         """Drop the price by up to 50%, pushing maxed-out positions underwater."""
         self._set_price(max(self.feed_price * (10_000 - drop_bps) // 10_000, 1))
+
+    @precondition(lambda self: any(self.debt[a] for a in self.actors))
+    @rule(
+        data=st.data(),
+        ratio_bps=st.one_of(
+            st.integers(min_value=5_000, max_value=9_999),
+            st.integers(min_value=10_000, max_value=10_999),
+            st.integers(min_value=11_000, max_value=14_999),
+        ),
+    )
+    def gap_down(self, data, ratio_bps):
+        """Set the price so one position sits at 50%-150%, picking evenly
+        between the write-off (<100%), close-out (100%-110%) and partial
+        (110%-150%) liquidation branches, which random price moves rarely
+        reach. Half the time a keeper liquidates it in the same block;
+        otherwise the next rules may move the price on first."""
+        user = data.draw(st.sampled_from([a for a in self.actors if self.debt[a]]))
+        ratio = ratio_bps * PRECISION // 10_000
+        feed_price = ratio * self.debt[user] // (self.collateral[user] * 10**10)
+        self._set_price(max(feed_price, 1))
+        if data.draw(st.booleans()):
+            self._try_liquidate(self.keeper, user, MAX_UINT256)
 
     def _set_price(self, feed_price):
         self.oracle.set_answer(feed_price)
@@ -280,9 +383,29 @@ class SolvencyMachine(RuleBasedStateMachine):
         return value < LIQUIDATION_PENALTY * debt
 
     def _liquidate(self, liquidator, user, max_repay, repaid, seized, written_off):
+        debt, collateral = self.debt[user], self.collateral[user]
         liquidator_eth = boa.env.get_balance(liquidator)
         assert self.cdp.liquidate(user, max_repay, sender=liquidator) == repaid
+        self._index()
         assert boa.env.get_balance(liquidator) == liquidator_eth + seized
+
+        # The liquidator gets at least par and at most the 110% bonus on what
+        # it repaid, each within 1 wei of rounding.
+        assert (seized + 1) * self._p > repaid * PRECISION
+        assert seized * self._p < repaid * LIQUIDATION_PENALTY + PRECISION
+        # Debt is written off only when the collateral is worth less than it,
+        # and then only the shortfall: the collateral's value is repaid.
+        if collateral * self._p >= debt * PRECISION:
+            assert written_off == 0
+        else:
+            assert seized == collateral
+            assert repaid + written_off == debt
+            assert repaid * PRECISION <= collateral * self._p
+        event(
+            "liquidate: write-off" if written_off
+            else "liquidate: closed" if repaid == debt
+            else "liquidate: partial"
+        )
         if written_off > 0:
             self.debt[user] = 0
             self.bad_debt += written_off
@@ -302,7 +425,14 @@ class SolvencyMachine(RuleBasedStateMachine):
     )
     def cover_bad_debt(self, i, amount, bump_min_paid):
         actor = self.actors[i]
-        amount = min(amount, self.bad_debt, self.balance[actor])
+        self._try_cover(actor, min(amount, self.bad_debt, self.balance[actor]), bump_min_paid)
+
+    @precondition(lambda self: self.bad_debt > 0)
+    @rule(bps=bps_st)
+    def keeper_cover_bad_debt(self, bps):
+        self._try_cover(self.keeper, max(self.bad_debt * bps // 10_000, 1), False)
+
+    def _try_cover(self, actor, amount, bump_min_paid):
         eth = amount * (PRECISION - SWAP_FEE) // (self.feed_price * 10**10)
         if amount == 0:
             with boa.reverts(dev="[cdp] amount must be greater than zero (0)."):
@@ -317,9 +447,17 @@ class SolvencyMachine(RuleBasedStateMachine):
             with boa.reverts(dev="[cdp] not enough reserve"):
                 self.cdp.cover_bad_debt(amount, min_paid, sender=actor)
             return
+        if amount > self.balance[actor]:
+            with boa.reverts(dev="[erc20] burn amount exceeds balance"):
+                self.cdp.cover_bad_debt(amount, min_paid, sender=actor)
+            return
         actor_eth = boa.env.get_balance(actor)
         assert self.cdp.cover_bad_debt(amount, min_paid, sender=actor) == eth
+        self._index()
         assert boa.env.get_balance(actor) == actor_eth + eth
+        # The swap fee always stays in the reserve.
+        assert eth * self._p <= amount * (PRECISION - SWAP_FEE)
+        event("cover_bad_debt: paid")
         self.bad_debt -= amount
         self.reserve -= eth
         self.balance[actor] -= amount
@@ -334,6 +472,24 @@ class SolvencyMachine(RuleBasedStateMachine):
             assert self.cdp.collateral(actor) == self.collateral[actor]
             assert self.cdp.debt(actor) == self.debt[actor]
             assert self.cdp.balanceOf(actor) == self.balance[actor]
+
+    @invariant()
+    def events_rebuild_state(self):
+        """An indexer replaying the cdp's events agrees with its storage."""
+        idx = self.indexed
+        assert idx["reserve"] == self.cdp.reserve()
+        assert idx["bad_debt"] == self.cdp.bad_debt()
+        for actor in self.collateral:
+            assert idx["collateral"].get(str(actor), 0) == self.cdp.collateral(actor)
+            assert idx["debt"].get(str(actor), 0) == self.cdp.debt(actor)
+
+    @invariant()
+    def no_debt_without_collateral(self):
+        """A position that still owes mUSD has collateral behind it, so
+        unbacked mUSD only ever shows up as `bad_debt`."""
+        for actor in self.collateral:
+            if self.cdp.debt(actor) > 0:
+                assert self.cdp.collateral(actor) > 0
 
     @invariant()
     def supply_equals_debt_plus_bad_debt(self):

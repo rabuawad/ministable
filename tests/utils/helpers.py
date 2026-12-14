@@ -125,7 +125,7 @@ def liquidation(
         step = MIN_COLLAT_RATIO - LIQUIDATION_PENALTY
         needed = MIN_COLLAT_RATIO * debt - value + PRECISION
         repay = min(-(-needed // step), debt, max_repay)
-        return repay, min(repay * LIQUIDATION_PENALTY // price, collateral), 0
+        return repay, repay * LIQUIDATION_PENALTY // price, 0
     if value >= debt * PRECISION:
         return debt, collateral, 0
     repay = value // PRECISION

@@ -40,7 +40,7 @@ SEQUENCER_FEED = "sequencer_uptime_feed"
 MAX_PRICE_FEED_DECIMALS = 18
 # Used on local networks only; live networks must set `oracle_timeout`.
 DEV_ORACLE_TIMEOUT = 3600
-# Mirrors `mUSD.SEQUENCER_GRACE_PERIOD`.
+# Mirrors `SEQUENCER_GRACE_PERIOD` in modules/cdp/cdp.vy, which mUSD does not export.
 SEQUENCER_GRACE_PERIOD = 3600
 ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 ANVIL_CHAIN_ID = 31337
@@ -74,11 +74,12 @@ def _is_live_l2(network: Network) -> bool:
 
 
 def _oracle_timeout(network: Network) -> int:
-    timeout = network.extra_data.get("oracle_timeout")
+    timeout: int = network.extra_data.get("oracle_timeout")
     if timeout is None and _is_dev_network(network):
         return DEV_ORACLE_TIMEOUT
+    # `bool` is an `int` subclass: `oracle_timeout = true` must not read as 1s.
     _require(
-        isinstance(timeout, int) and timeout > 0,
+        isinstance(timeout, int) and not isinstance(timeout, bool) and timeout > 0,
         f"No `oracle_timeout` for network '{network.name}'. Set it under "
         f"[networks.{network.name}.extra_data] to the feed's heartbeat plus a buffer.",
     )
@@ -95,10 +96,17 @@ def _get_price_feed(network: Network) -> ABIContract | VyperContract:
         f"No `{PRICE_FEED}` address for network '{network.name}'. "
         f"Set it under [networks.{network.name}.contracts.{PRICE_FEED}] in moccasin.toml.",
     )
+    if pinned or _is_dev_network(network):
+        return network.manifest_named(PRICE_FEED, abi=IAggregatorV3)
+
+    # Monad testnet: moccasin reuses the mock recorded in the deployments
+    # database, and deploys a new one only when there is none.
+    recorded = network.get_latest_contract_unchecked(PRICE_FEED, chain_id=network.chain_id)
     feed = network.manifest_named(PRICE_FEED, abi=IAggregatorV3)
-    # The mock is a contract we just deployed; verify it alongside mUSD.
-    if not pinned and not _is_dev_network(network):
+    if recorded is None:
         _verify(network, feed)
+    else:
+        print(f"Reusing the mock price feed at {feed.address}.")
     return feed
 
 
@@ -219,7 +227,7 @@ class _Etherscan(Etherscan):
             return super().verify(*args, **kwargs)
 
 
-def _verify(network: Network, stable: VyperContract):
+def _verify(network: Network, contract: VyperContract):
     if _is_dev_network(network) or not network.has_explorer():
         return
     api_key = network.explorer_api_key
@@ -238,21 +246,24 @@ def _verify(network: Network, stable: VyperContract):
     if hasattr(verifier, "set_chain_id"):
         verifier.set_chain_id(network.chain_id)
     try:
-        boa.verify(stable, verifier).wait_for_verification()
-        print("Contract verified.")
+        boa.verify(contract, verifier).wait_for_verification()
+        print(f"{contract.contract_name} at {contract.address} verified.")
     except Exception as e:
         # The deployment itself succeeded; don't mask it with a verifier error.
-        print(f"Verification failed: {e}")
+        print(f"Verification of {contract.contract_name} at {contract.address} failed: {e}")
 
 
 def deploy() -> VyperContract:
     network = get_active_network()
     print(f"Deploying {NAME} ({SYMBOL}) to '{network.name}' from {boa.env.eoa}")
 
-    feed = _get_price_feed(network)
+    # Read the whole network config before `_get_price_feed`, which may
+    # deploy a mock: a config error must not cost a transaction.
     timeout = _oracle_timeout(network)
-    _check_price_feed(feed, timeout)
     sequencer = _get_sequencer_feed(network)
+    feed = _get_price_feed(network)
+
+    _check_price_feed(feed, timeout)
     if sequencer is not None:
         _check_sequencer_feed(sequencer)
 

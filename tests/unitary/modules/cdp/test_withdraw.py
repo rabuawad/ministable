@@ -57,6 +57,13 @@ def test_withdraw_breaking_ratio_reverts(cdp, borrower_position):
         cdp.withdraw(ETH // 2, sender=borrower_position)
 
 
+def test_withdraw_zero_reverts(cdp, borrower):
+    cdp.deposit(value=ETH, sender=borrower)
+
+    with boa.reverts(dev="[cdp] amount must be greater than zero (0)."):
+        cdp.withdraw(0, sender=borrower)
+
+
 def test_withdraw_more_than_collateral_reverts(cdp, borrower):
     cdp.deposit(value=ETH, sender=borrower)
 

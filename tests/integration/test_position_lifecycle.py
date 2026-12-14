@@ -114,3 +114,22 @@ def test_topping_up_collateral_rescues_position(cdp, oracle, borrower, liquidato
     assert cdp.collat_ratio(borrower) == 28 * 10**17
     with boa.reverts(dev="[cdp] position healthy"):
         cdp.liquidate(borrower, MAX_UINT256, sender=liquidator)
+
+
+def test_mint_and_get_redeemed_costs_a_dollar_per_musd(cdp, borrower, recipient):
+    """At 150% the mint fee matches the redemption fee the borrower keeps, so
+    minting mUSD, selling it and being redeemed costs exactly $1 of collateral
+    per mUSD: dumping freshly minted mUSD on redeemers is never free."""
+    debt = 1000 * ETH
+    deposit = 3 * ETH // 4 + mint_fee(debt, ETH_USD_PRICE)  # 0.75 ETH backs it at 150%
+    cdp.deposit(value=deposit, sender=borrower)
+    cdp.mint(debt, sender=borrower)
+    assert cdp.collat_ratio(borrower) == MIN_COLLAT_RATIO
+
+    cdp.transfer(recipient, debt, sender=borrower)  # sold
+    cdp.redeem(borrower, debt, 1, sender=recipient)
+
+    assert cdp.debt(borrower) == 0
+    spent = deposit - cdp.collateral(borrower)
+    assert spent * 2000 == debt
+

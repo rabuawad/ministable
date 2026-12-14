@@ -5,43 +5,58 @@
 Targets the latest mUSD deployment moccasin recorded for the network
 (in .deployments.db), e.g. when `mox run deploy` succeeded but verification
 failed. Sends no transactions.
+
+The constructor arguments are read back from the deployed contract, not
+from moccasin.toml, so they match the deployment even if the config has
+changed since. The local source must still compile to the deployed code:
+check out the commit it was deployed from first.
 """
 
+import boa
 from moccasin.boa_tools import VyperContract
 from moccasin.config import get_active_network
 
-from script.deploy import (
-    _check_deployment,
-    _constructor_args,
-    _get_price_feed,
-    _get_sequencer_feed,
-    _oracle_timeout,
-    _require,
-    _verify,
-)
+from script.deploy import _require, _verify
 from src import mUSD
+
+
+def _onchain_constructor_args(stable: VyperContract) -> tuple:
+    """`mUSD.__init__`'s arguments, as the deployed contract reports them."""
+    _, eip712_name, eip712_version, _, _, _, _ = stable.eip712Domain()
+    return (
+        stable.name(),
+        stable.symbol(),
+        stable.decimals(),
+        eip712_name,
+        eip712_version,
+        stable.ORACLE(),
+        stable.ORACLE_TIMEOUT(),
+        stable.SEQUENCER_UPTIME_FEED(),
+    )
 
 
 def verify() -> VyperContract:
     network = get_active_network()
-    deployed = network.get_latest_contract_unchecked("mUSD")
+    deployed = network.get_latest_contract_unchecked("mUSD", chain_id=network.chain_id)
     _require(
         deployed is not None,
         f"No mUSD deployment recorded for network '{network.name}'.",
     )
 
-    stable: VyperContract = mUSD.at(deployed.address)
-    feed = _get_price_feed(network)
-    timeout = _oracle_timeout(network)
-    sequencer = _get_sequencer_feed(network)
-    # `at()` doesn't know the constructor arguments, which the explorer needs
-    # to match the creation bytecode. `_check_deployment` confirms they agree
-    # with the onchain state.
-    stable.ctor_calldata = stable._ctor.prepare_calldata(
-        *_constructor_args(feed, timeout, sequencer)
+    # Deployed code is the runtime bytecode followed by the immutables.
+    code = boa.env.get_code(deployed.address)
+    _require(
+        code.startswith(mUSD.compiler_data.bytecode_runtime),
+        f"The code at {deployed.address} does not match src/mUSD.vy as it "
+        "compiles now. Check out the commit it was deployed from.",
     )
-    _check_deployment(stable, feed, timeout, sequencer)
-    print(f"Verifying mUSD at {stable.address} on '{network.name}'")
+
+    stable: VyperContract = mUSD.at(deployed.address)
+    args = _onchain_constructor_args(stable)
+    # `at()` doesn't know the constructor arguments, which the explorer needs
+    # to match the creation bytecode.
+    stable.ctor_calldata = stable._ctor.prepare_calldata(*args)
+    print(f"Verifying mUSD at {stable.address} on '{network.name}' with {args}")
 
     _verify(network, stable)
     return stable
