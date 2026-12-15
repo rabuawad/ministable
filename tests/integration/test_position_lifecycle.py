@@ -68,9 +68,8 @@ def test_liquidation_with_purchased_musd(
     # ================= Verify =================
     # At $1200 (120%) the liquidator repays 750 mUSD for $825 of ETH,
     # leaving the borrower with 250 mUSD of debt against $375 of ETH.
-    # The 3 wei on top is `liquidate`'s collateral-value flooring margin.
     repaid, seized, _ = liquidation(ETH, 1000 * ETH, to_feed_price(1200), MAX_UINT256)
-    assert repaid == 750 * ETH + 3
+    assert repaid == 750 * ETH
     assert boa.env.get_balance(liquidator) == liquidator_eth + seized
     assert cdp.balanceOf(liquidator) == 1000 * ETH - repaid
     assert cdp.debt(borrower) == 1000 * ETH - repaid

@@ -135,8 +135,7 @@ class SolvencyMachine(RuleBasedStateMachine):
     def _ratio(self, collateral: int, debt: int) -> int:
         if debt == 0:
             return 2**256 - 1
-        value = collateral * self.feed_price * 10**10 // PRECISION
-        return value * PRECISION // debt
+        return collateral * self.feed_price * 10**10 // debt
 
     def _underwater(self) -> list:
         return [
@@ -379,7 +378,7 @@ class SolvencyMachine(RuleBasedStateMachine):
     def _closes_position(self, collateral: int, debt: int) -> bool:
         """True when the collateral covers less than 110% of the debt, so the
         liquidation must repay a fixed amount and take all of it."""
-        value = collateral * self.feed_price * 10**10 // PRECISION * PRECISION
+        value = collateral * self.feed_price * 10**10
         return value < LIQUIDATION_PENALTY * debt
 
     def _liquidate(self, liquidator, user, max_repay, repaid, seized, written_off):

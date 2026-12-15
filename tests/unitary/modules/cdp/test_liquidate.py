@@ -22,10 +22,9 @@ from tests.utils.helpers import (
 )
 
 # At $1400 the default position (1 ETH, 1000 mUSD) is at 140%: repaying
-# 250 mUSD for $275 of ETH brings it back to exactly 150%. The 3 wei
-# on top is `liquidate`'s collateral-value flooring margin.
+# 250 mUSD for $275 of ETH brings it back to exactly 150%.
 PARTIAL_PRICE = to_feed_price(1400)
-PARTIAL_REPAY = 250 * ETH + 3
+PARTIAL_REPAY = 250 * ETH
 # At $1050 the position is at 105%: its ETH covers the debt, but not 110% of it.
 COVERED_PRICE = to_feed_price(1050)
 # At $900 the position is at 90%: the liquidator repays its ETH's $900
@@ -310,7 +309,7 @@ def test_liquidate_just_below_min_ratio(
 
 
 def test_rounding_cannot_leave_position_below_min_ratio(oracle, borrower, liquidator):
-    """Collateral-value flooring after a minimal repay cannot leave a position
+    """Integer rounding of a minimal repay cannot leave a position
     under 150%."""
     oracle.set_answer(ETH_USD_PRICE)
     cdp = deploy_cdp(oracle.address)
@@ -330,6 +329,22 @@ def test_rounding_cannot_leave_position_below_min_ratio(oracle, borrower, liquid
     cdp.liquidate(borrower, MAX_UINT256, sender=liquidator)
 
     assert cdp.collat_ratio(borrower) >= MIN_COLLAT_RATIO
+
+
+def test_sub_wei_collateral_value_counts_as_healthy(cdp, oracle, borrower):
+    """1 wei of debt against 1.7 wei of value is at 170%: the fraction is not
+    floored away, and `mint`, `collat_ratio`, `liquidate` and `redeem` agree."""
+    oracle.set_answer(to_feed_price(17) // 10)
+    cdp.deposit(value=2, sender=borrower)  # 1 wei pays the mint fee
+    cdp.mint(1, sender=borrower)
+
+    assert cdp.collateral(borrower) == cdp.debt(borrower) == 1
+    assert cdp.collat_ratio(borrower) == 17 * PRECISION // 10
+    with boa.reverts(dev="[cdp] position healthy"):
+        cdp.liquidate(borrower, 1, sender=borrower)
+    # Past the health check: 1 wei of mUSD quotes 0 wei of ETH.
+    with boa.reverts(dev="[cdp] slippage"):
+        cdp.redeem(borrower, 1, 1, sender=borrower)
 
 
 def test_liquidate_healthy_reverts(cdp, borrower_position, funded_liquidator):

@@ -8,7 +8,6 @@ from tests.utils.constants import (
     MAX_UINT256,
     MIN_COLLAT_RATIO,
     MINT_FEE,
-    PRECISION,
 )
 from tests.utils.helpers import max_debt_for_collateral, max_mintable, mint_fee, price_scaled
 
@@ -103,7 +102,7 @@ def test_partial_liquidation_always_restores_min_ratio(
     rem_collateral = collateral - mint_fee(debt, open_price)
     crash_price = max(open_price * (10_000 - drop_bps) // 10_000, 1)
     p = price_scaled(crash_price)
-    value = (rem_collateral * p // PRECISION) * PRECISION
+    value = rem_collateral * p
     assume(LIQUIDATION_PENALTY * debt <= value < MIN_COLLAT_RATIO * debt)
 
     with boa.env.anchor():

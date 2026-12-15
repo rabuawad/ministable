@@ -64,8 +64,7 @@ def max_debt_for_collateral(
     decimals: int = ORACLE_DECIMALS,
 ) -> int:
     """Largest debt `collateral` wei can back without paying a mint fee (mirrors `_collat_ratio`)."""
-    value = collateral * price_scaled(feed_price, decimals) // PRECISION
-    return value * PRECISION // MIN_COLLAT_RATIO
+    return collateral * price_scaled(feed_price, decimals) // MIN_COLLAT_RATIO
 
 
 def max_mintable(
@@ -84,8 +83,7 @@ def max_mintable(
         mid = (lo + hi + 1) // 2
         fee = -(-mid * MINT_FEE // p)
         if fee <= collateral and (
-            ((collateral - fee) * p // PRECISION) * PRECISION // (existing_debt + mid)
-            >= MIN_COLLAT_RATIO
+            (collateral - fee) * p // (existing_debt + mid) >= MIN_COLLAT_RATIO
         ):
             lo = mid
         else:
@@ -120,10 +118,10 @@ def liquidation(
 ) -> tuple[int, int, int]:
     """(repaid, seized, written_off) for a liquidation (mirrors `liquidate`)."""
     price = price_scaled(feed_price, decimals)
-    value = collateral * price // PRECISION * PRECISION
+    value = collateral * price
     if value >= LIQUIDATION_PENALTY * debt:
         step = MIN_COLLAT_RATIO - LIQUIDATION_PENALTY
-        needed = MIN_COLLAT_RATIO * debt - value + PRECISION
+        needed = MIN_COLLAT_RATIO * debt - value
         repay = min(-(-needed // step), debt, max_repay)
         return repay, repay * LIQUIDATION_PENALTY // price, 0
     if value >= debt * PRECISION:

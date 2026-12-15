@@ -240,7 +240,7 @@ def mint(amount: uint256):
     assert fee <= c # dev: [cdp] undercollateralized
     c -= fee
     d: uint256 = self.debt[msg.sender] + amount
-    assert (c * p // PRECISION) * PRECISION // d >= MIN_COLLAT_RATIO # dev: [cdp] undercollateralized
+    assert c * p // d >= MIN_COLLAT_RATIO # dev: [cdp] undercollateralized
     self.collateral[msg.sender] = c
     self.reserve += fee
     self.debt[msg.sender] = d
@@ -285,11 +285,8 @@ def liquidate(user: address, max_repay: uint256) -> uint256:
     assert d > 0 # dev: [cdp] position healthy
     p: uint256 = self._price()
     c: uint256 = self.collateral[user]
-    # @dev FIAT value of the collateral, 1e18-scaled (`usd`) and
-    # 1e36-scaled (`value`). Floored as in `_collat_ratio`, so
-    # `needed` below is positive.
-    usd: uint256 = c * p // PRECISION
-    value: uint256 = usd * PRECISION
+    # @dev Exact FIAT value of the collateral, 1e36-scaled.
+    value: uint256 = c * p
     assert value // d < MIN_COLLAT_RATIO # dev: [cdp] position healthy
 
     repay: uint256 = 0
@@ -298,9 +295,8 @@ def liquidate(user: address, max_repay: uint256) -> uint256:
     if value >= LIQUIDATION_PENALTY * d:
         # @dev Solve (value - 1.1x) / (d - x) = 1.5 for x,
         # rounding up so the position ends at or above 150%.
-        # `+ PRECISION` covers the collateral value flooring
-        # by up to 1 wei after the repay.
-        needed: uint256 = MIN_COLLAT_RATIO * d - value + PRECISION
+        # `needed` is positive: the position is below 150%.
+        needed: uint256 = MIN_COLLAT_RATIO * d - value
         step: uint256 = MIN_COLLAT_RATIO - LIQUIDATION_PENALTY
         repay = min(min((needed + step - 1) // step, d), max_repay)
         seized = repay * LIQUIDATION_PENALTY // p
@@ -309,7 +305,7 @@ def liquidate(user: address, max_repay: uint256) -> uint256:
         # @dev Par, not 110%: `written_off` is then the true
         # shortfall, and the payout is continuous with the
         # `repay = d` case at exactly 100%.
-        repay = min(d, usd)
+        repay = min(d, value // PRECISION)
         assert max_repay >= repay # dev: [cdp] repay too small
         seized = c
         written_off = d - repay
@@ -337,7 +333,7 @@ def redeem(user: address, amount: uint256, min_paid: uint256) -> uint256:
     d: uint256 = self.debt[user]
     assert amount <= d # dev: [cdp] repay exceeds debt
     p: uint256 = self._price()
-    ratio: uint256 = (self.collateral[user] * p // PRECISION) * PRECISION // d
+    ratio: uint256 = self.collateral[user] * p // d
     assert ratio >= MIN_COLLAT_RATIO # dev: [cdp] position unhealthy
     # @dev Fee: `REDEMPTION_FEE` at 150%, plus `REDEMPTION_FEE_SLOPE` per
     # 100% above it, up to `MAX_REDEMPTION_FEE`. Capped before scaling so
@@ -419,5 +415,4 @@ def _collat_ratio(user: address) -> uint256:
     d: uint256 = self.debt[user]
     if d == 0:
         return max_value(uint256)
-    value: uint256 = self.collateral[user] * self._price() // PRECISION
-    return value * PRECISION // d
+    return self.collateral[user] * self._price() // d
