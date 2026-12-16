@@ -15,8 +15,7 @@ answer: public(int256)
 started_at: public(uint256)
 updated_at: public(uint256)
 _decimals: uint8
-# The deployer. Setters are not public: this mock is what Monad testnet
-# deploys in place of a Chainlink MON/USD feed.
+# The deployer. Setters are owner-gated.
 owner: public(immutable(address))
 
 

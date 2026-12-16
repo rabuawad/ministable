@@ -399,7 +399,7 @@ def _price() -> uint256:
     if SEQUENCER_UPTIME_FEED.address != empty(address):
         round_id, answer, started_at, updated_at, answered_in_round = staticcall SEQUENCER_UPTIME_FEED.latestRoundData()
         assert answer == SEQUENCER_UP # dev: [cdp] sequencer down
-        # @dev Arbitrum reports 0 before the feed is initialised.
+        # @dev Some L2 sequencer feeds report 0 before the feed is initialised.
         assert started_at > 0 # dev: [cdp] sequencer down
         assert block.timestamp - started_at > SEQUENCER_GRACE_PERIOD # dev: [cdp] sequencer grace period
 

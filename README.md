@@ -14,21 +14,20 @@ contract holds the collateral, tracks positions and mints/burns mUSD.
 
 ## Mechanism
 
-- **Collateral:** the chain's native coin: ETH on Ethereum, Arbitrum and Base,
-  MON on Monad, S on Sonic. Lock it by calling `deposit()` or by sending it directly
-  to the contract — both route through the internal `_deposit`.
+- **Collateral:** ETH (the chain's native currency). Lock it by calling
+  `deposit()` or by sending it directly to the contract — both route through the
+  internal `_deposit`.
 - **Minimum collateral ratio:** 150%. Minting and withdrawing must leave the
   position at or above it.
-- **Price:** a Chainlink AggregatorV3 feed for the native coin in USD (any
-  decimals up to 18). Non-positive or stale answers revert. The staleness
-  limit, `ORACLE_TIMEOUT`, is set per network at deployment (the feed's
-  heartbeat plus a buffer) and is immutable afterwards.
-- **L2 sequencer:** on rollups such as Arbitrum and Base, the contract reads Chainlink's
-  sequencer uptime feed and refuses to price positions while the sequencer is
-  down and for an hour after it returns. L1s (Ethereum, Monad, Sonic) have no
-  sequencer and deploy without the feed, which skips the check. `deposit`,
-  `burn` and debt-free `withdraw` never read the price, so users can always
-  repay and exit.
+- **Price:** a Chainlink AggregatorV3 ETH/USD feed (any decimals up to 18).
+  Non-positive or stale answers revert. The staleness limit, `ORACLE_TIMEOUT`,
+  is set per network at deployment (the feed's heartbeat plus a buffer) and is
+  immutable afterwards.
+- **L2 sequencer:** on L2 rollups, the contract reads Chainlink's sequencer
+  uptime feed and refuses to price positions while the sequencer is down and for
+  an hour after it returns. Ethereum Mainnet (and L2 testnets without an uptime
+  feed) deploys without the feed, which skips the check. `deposit`, `burn` and
+  debt-free `withdraw` never read the price, so users can always repay and exit.
 - **Mint fee:** debt carries 0% ongoing interest. Instead, `mint(amount)` charges
   a one-time 0.5% fee (`MINT_FEE`), moved from the borrower's collateral into the
   protocol's `reserve` (rounded up to the nearest wei so tiny mints cannot split
@@ -84,60 +83,28 @@ mox run deploy     # deploy with a mock $2000 oracle on pyevm
 ```
 
 The price feed is the `native_usd_price_feed` named contract in
-`moccasin.toml`. It must quote the network's native coin in USD: pinning an
-ETH/USD feed on Monad or Sonic would value MON or S as if it were ETH. Local
-networks (pyevm, anvil) deploy `tests/mocks/mock_aggregator.vy`; live networks
-use the Chainlink feed address pinned there and refuse to deploy a mock.
-Monad testnet is the exception: Chainlink has no MON/USD feed there, so the
-script deploys that same mock at $2000. Only the deployer can change the
-answer.
+`moccasin.toml`. Local networks (`pyevm`, `anvil`) deploy
+`tests/mocks/mock_aggregator.vy`; live networks (Ethereum Mainnet or an L2)
+use the Chainlink ETH/USD feed address pinned in `moccasin.toml` and refuse to
+deploy a mock.
 
 ```bash
-mox run deploy --network sepolia --fork             # dry run against a Sepolia fork
-mox run deploy --network sepolia --account <name>   # live deploy + Etherscan verification
-mox run deploy --network base --fork                # dry run against a Base fork
-mox run deploy --network base --account <name>      # live deploy + Basescan verification
-mox run deploy --network base_sepolia --fork        # dry run against a Base Sepolia fork
-mox run deploy --network base_sepolia --account <name>  # live deploy + Basescan verification
-mox run deploy --network monad_testnet --fork       # dry run; local mock feed, nothing sent
-mox run deploy --network monad_testnet --account <name>  # live deploy + Monadscan verification
-mox run verify --network monad_testnet             # re-verify the latest recorded deployment
+mox run deploy --network <network> --fork             # dry run against a fork
+mox run deploy --network <network> --account <name>   # live deploy + explorer verification
+mox run verify --network <network>                    # re-verify the latest recorded deployment
 ```
 
 Each live network sets `oracle_timeout` under `[networks.<name>.extra_data]`,
-and L2s pin a `sequencer_uptime_feed` contract (the script refuses to deploy to
-Arbitrum or Base without one). Chainlink publishes no sequencer feed for Base
-Sepolia, so that testnet deploys without the check.
-
-| Network | Chain ID | Collateral | Chainlink feed | Feed heartbeat | `oracle_timeout` | Sequencer feed |
-| --- | --- | --- | --- | --- | --- | --- |
-| Ethereum mainnet | 1 | ETH | ETH/USD `0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419` | 3600s | 4500s | — |
-| Sepolia | 11155111 | ETH | ETH/USD `0x694AA1769357215DE4FAC081bf1f309aDC325306` | 3600s | 4500s | — |
-| Arbitrum One | 42161 | ETH | ETH/USD `0x639Fe6ab55C921f74e7fac1ee960C0B6293ba612` | 1755s | 2400s | `0xFdB631F5EE196F0ed6FAa767959853A9F217697D` |
-| Base | 8453 | ETH | ETH/USD `0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70` | 1200s | 1800s | `0xBCF85224fc0756B9Fa45aA7892530B47e10b6433` |
-| Base Sepolia | 84532 | ETH | ETH/USD `0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1` | 1200s | 1800s | — (none published) |
-| Monad | 143 | MON | MON/USD `0xBcD78f76005B7515837af6b50c7C52BCf73822fb` | 3600s | 4500s | — |
-| Monad testnet | 10143 | MON | owner-gated mock at $2000, deployed by the script | — | 365 days | — |
-| Sonic | 146 | S | S/USD `0xc76dFb89fF298145b417d221B2c747d84952e01d` | 86400s | 90000s | — |
-
-Sonic's feed updates only every 24 hours or on a 0.5% price move, so
-liquidations there react to prices more slowly than on the other networks.
+and L2 networks with a sequencer uptime feed set `is_l2 = true` and pin
+`sequencer_uptime_feed` (the deploy script refuses to deploy to an L2 marked
+`is_l2 = true` without one). See `moccasin.toml` for the configured networks,
+feed addresses, and required RPC environment variables.
 
 Before deploying, the script checks that the feed is a contract, reports at most
 18 decimals and has a fresh, positive answer, and that the sequencer (if any) is
 up and past its grace period. After deploying, it reads the contract back to
-confirm its parameters. Verification needs `ETHERSCAN_API_KEY` in `.env`
-(Etherscan's v2 API covers every network above, including Monad testnet as
-chain id `10143`; verified source shows on
-[testnet.monadscan.com](https://testnet.monadscan.com)). Mainnet, Arbitrum,
-Monad, Monad testnet, Sonic and Base also need `MAINNET_RPC_URL`,
-`ARBITRUM_RPC_URL`, `MONAD_RPC_URL`, `MONAD_TESTNET_RPC_URL`,
-`SONIC_RPC_URL` and `BASE_RPC_URL`.
-
-Monad testnet has no Chainlink MON/USD feed, so the live deploy broadcasts
-two contracts: the mock, then mUSD. Both are submitted for verification.
-The mock's initial answer is $2000 and stays valid for a year; `set_answer`
-after that is limited to the deploying account.
+confirm its parameters. Explorer verification uses Etherscan's v2 API and
+requires `ETHERSCAN_API_KEY` in `.env`.
 
 ## Tests
 
@@ -183,6 +150,6 @@ let a keeper redeem and cover bad debt, so every run exercises those paths.
 
 ## Status
 
-ministable has not been audited. Mainnet, Arbitrum, Base, Monad and Sonic are
-configured (with `prompt_live = true`), but don't deploy there before an outside
-review of the frozen code, such as a competitive audit.
+ministable has not been audited. Live networks are configured (with
+`prompt_live = true`), but don't deploy to production before an outside review
+of the frozen code, such as a competitive audit.
