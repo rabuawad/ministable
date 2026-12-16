@@ -4,14 +4,14 @@ out = "out"
 dot_env = ".env"
 dependencies = ["snekmate"]
 
-# Chainlink price feed for the chain's native coin in USD: the coin users
-# lock as collateral (ETH on Ethereum, Arbitrum and Base, MON on Monad, S on
-# Sonic). Never pin an ETH/USD feed on a chain whose native coin isn't ETH.
-# Live networks pin the real feed address below; local networks (pyevm,
+# Chainlink ETH/USD price feed for the chain's native currency (ETH), locked as
+# collateral. Live networks pin the feed address below; local networks (pyevm,
 # anvil) deploy a mock instead.
 #
-# Live networks also set `extra_data.oracle_timeout`: the feed's heartbeat
-# plus a buffer, so routine update delays don't block price reads.
+# Live networks also set `extra_data.oracle_timeout` (the feed's heartbeat plus
+# a buffer, so routine update delays don't block price reads). L2 networks with
+# a Chainlink sequencer uptime feed set `extra_data.is_l2 = true` and pin
+# `sequencer_uptime_feed`.
 # Heartbeats: https://data.chain.link (checked 2026-10-18).
 [networks.contracts.native_usd_price_feed]
 deployer_script = "deploy_mocks.py"
@@ -61,13 +61,12 @@ explorer_api_key = "${ETHERSCAN_API_KEY}"
 prompt_live = true
 
 [networks.arbitrum.extra_data]
+is_l2 = true
 oracle_timeout = 2400  # 1755s heartbeat + 645s
 
 [networks.arbitrum.contracts.native_usd_price_feed]
 address = "0x639Fe6ab55C921f74e7fac1ee960C0B6293ba612"
 
-# Chainlink L2 sequencer uptime feed: price reads revert while the
-# sequencer is down and for an hour after it comes back.
 [networks.arbitrum.contracts.sequencer_uptime_feed]
 address = "0xFdB631F5EE196F0ed6FAa767959853A9F217697D"
 
@@ -80,14 +79,12 @@ explorer_api_key = "${ETHERSCAN_API_KEY}"
 prompt_live = true
 
 [networks.base.extra_data]
+is_l2 = true
 oracle_timeout = 1800  # 1200s heartbeat + 600s
 
-# Chainlink ETH/USD (8 decimals). Deviation 0.15%.
 [networks.base.contracts.native_usd_price_feed]
 address = "0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70"
 
-# Chainlink L2 sequencer uptime feed: price reads revert while the
-# sequencer is down and for an hour after it comes back.
 [networks.base.contracts.sequencer_uptime_feed]
 address = "0xBCF85224fc0756B9Fa45aA7892530B47e10b6433"
 
@@ -99,54 +96,7 @@ explorer_type = "etherscan"
 explorer_api_key = "${ETHERSCAN_API_KEY}"
 
 [networks.base_sepolia.extra_data]
-oracle_timeout = 1800  # 1200s heartbeat + 600s, as on Base
+oracle_timeout = 1800  # 1200s heartbeat + 600s
 
-# Chainlink ETH/USD (8 decimals). Checked on-chain 2026-11-02.
 [networks.base_sepolia.contracts.native_usd_price_feed]
 address = "0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1"
-
-# No `sequencer_uptime_feed`: Chainlink publishes none for Base Sepolia,
-# so this testnet deploys without the sequencer check that Base has.
-
-[networks.monad]
-url = "${MONAD_RPC_URL}"
-chain_id = 143
-explorer_uri = "https://api.etherscan.io/v2/api"
-explorer_type = "etherscan"
-explorer_api_key = "${ETHERSCAN_API_KEY}"
-prompt_live = true
-
-[networks.monad.extra_data]
-oracle_timeout = 4500  # 3600s heartbeat + 900s
-
-[networks.monad.contracts.native_usd_price_feed]
-address = "0xBcD78f76005B7515837af6b50c7C52BCf73822fb"
-
-[networks.monad_testnet]
-url = "${MONAD_TESTNET_RPC_URL}"
-chain_id = 10143
-explorer_uri = "https://api.etherscan.io/v2/api"
-explorer_type = "etherscan"
-explorer_api_key = "${ETHERSCAN_API_KEY}"
-prompt_live = true
-
-[networks.monad_testnet.extra_data]
-# No Chainlink MON/USD feed on this chain. The deploy script deploys an
-# owner-gated mock that answers $2000. A year, so that answer does not go
-# stale while the deployer is the one updating it.
-oracle_timeout = 31536000
-
-[networks.sonic]
-url = "${SONIC_RPC_URL}"
-chain_id = 146
-explorer_uri = "https://api.etherscan.io/v2/api"
-explorer_type = "etherscan"
-explorer_api_key = "${ETHERSCAN_API_KEY}"
-prompt_live = true
-
-[networks.sonic.extra_data]
-oracle_timeout = 90000  # 86400s heartbeat + 3600s
-
-# Chainlink S/USD (8 decimals).
-[networks.sonic.contracts.native_usd_price_feed]
-address = "0xc76dFb89fF298145b417d221B2c747d84952e01d"

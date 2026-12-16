@@ -1,6 +1,6 @@
 """Verify an already-deployed mUSD on the block explorer.
 
-    mox run verify --network arbitrum
+    mox run verify --network <network>
 
 Targets the latest mUSD deployment moccasin recorded for the network
 (in .deployments.db), e.g. when `mox run deploy` succeeded but verification
@@ -16,7 +16,15 @@ import boa
 from moccasin.boa_tools import VyperContract
 from moccasin.config import get_active_network
 
-from script.deploy import _require, _verify
+from script._common import (
+    ZERO_ADDRESS,
+    console,
+    format_duration,
+    format_network,
+    print_summary,
+    require,
+    verify_contract,
+)
 from src import mUSD
 
 
@@ -37,15 +45,19 @@ def _onchain_constructor_args(stable: VyperContract) -> tuple:
 
 def verify() -> VyperContract:
     network = get_active_network()
-    deployed = network.get_latest_contract_unchecked("mUSD", chain_id=network.chain_id)
-    _require(
+    console.rule("[bold]Verifying mUSD[/]")
+
+    deployed = network.get_latest_contract_unchecked(
+        "mUSD", chain_id=network.chain_id
+    )
+    require(
         deployed is not None,
         f"No mUSD deployment recorded for network '{network.name}'.",
     )
 
     # Deployed code is the runtime bytecode followed by the immutables.
     code = boa.env.get_code(deployed.address)
-    _require(
+    require(
         code.startswith(mUSD.compiler_data.bytecode_runtime),
         f"The code at {deployed.address} does not match src/mUSD.vy as it "
         "compiles now. Check out the commit it was deployed from.",
@@ -53,12 +65,31 @@ def verify() -> VyperContract:
 
     stable: VyperContract = mUSD.at(deployed.address)
     args = _onchain_constructor_args(stable)
+    name, symbol, decimals, eip712_name, eip712_version, oracle, timeout, sequencer = args
     # `at()` doesn't know the constructor arguments, which the explorer needs
     # to match the creation bytecode.
     stable.ctor_calldata = stable._ctor.prepare_calldata(*args)
-    print(f"Verifying mUSD at {stable.address} on '{network.name}' with {args}")
 
-    _verify(network, stable)
+    sequencer_display = (
+        "[dim]None (disabled)[/]"
+        if sequencer == ZERO_ADDRESS
+        else f"[cyan]{sequencer}[/]"
+    )
+    status = verify_contract(network, stable)
+    print_summary(
+        "mUSD Verification",
+        [
+            ("Contract", f"[bold cyan]{stable.address}[/]"),
+            ("Network", format_network(network)),
+            ("Token", f"{name} ({symbol}, {decimals} decimals)"),
+            ("EIP-712", f"{eip712_name} v{eip712_version}"),
+            ("Oracle", f"[cyan]{oracle}[/]"),
+            ("Oracle Timeout", format_duration(timeout)),
+            ("Sequencer Feed", sequencer_display),
+            ("Status", status),
+        ],
+        border_style="cyan",
+    )
     return stable
 
 
